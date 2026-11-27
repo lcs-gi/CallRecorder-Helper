@@ -19,7 +19,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
@@ -30,6 +32,8 @@ import java.util.UUID
  */
 object CallSession {
     private const val TAG = "CallSession"
+    /** Attente des réglages de l'application au décroché, avant de démarrer avec les derniers connus. */
+    private const val SETTINGS_WAIT_MS = 2_000L
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     /**
      * MediaRecorder (préparation, démarrage, arrêt) hors du fil principal : ces appels peuvent durer
@@ -59,15 +63,27 @@ object CallSession {
         val startedAt = System.currentTimeMillis()
 
         scope.launch {
-            // Réglages lus dans l'application (autre processus) : hors du fil principal.
-            val s = withContext(Dispatchers.IO) { AppLink.settings(app) }
-            if (!active || token != generation) return@launch
+            // Réglages lus dans l'application (autre processus) : hors du fil principal. Si elle tarde (processus
+            // arrêté par Android, démarrage lent), le micro démarre avec les derniers réglages connus plutôt que de
+            // laisser passer l'appel ; la lecture continue en arrière-plan et met ces réglages à jour.
+            val asked = System.currentTimeMillis()
+            val fresh = async(Dispatchers.IO) { AppLink.settings(app) }
+            val s = withTimeoutOrNull(SETTINGS_WAIT_MS) { fresh.await() }
+                ?.also { CallJournal.log(app, "Réglages lus en ${System.currentTimeMillis() - asked} ms") }
+                ?: AppLink.cachedSettings(app).also { CallJournal.log(app, "Application lente : derniers réglages connus") }
+            if (!active || token != generation) {
+                CallJournal.log(app, "Raccroché avant le démarrage du micro")
+                return@launch
+            }
             // Assistant de réglage du son : cet appel sert de test, il n'est pas enregistré.
             if (Calibration.active(s, System.currentTimeMillis())) {
                 calibrate(app, token)
                 return@launch
             }
-            if (!s.autoRecord) return@launch
+            if (!s.autoRecord) {
+                CallJournal.log(app, "Enregistrement automatique désactivé")
+                return@launch
+            }
             settings = s
 
             // Haut-parleur / volume avant de démarrer le micro, pour capter le correspondant dès le début.
@@ -84,6 +100,7 @@ object CallSession {
             val r = AudioRecorder(app)
             if (!withContext(recorderThread) { r.start(file, s.source, s.quality, scope) }) {
                 Log.e(TAG, "Aucune source audio disponible")
+                CallJournal.log(app, "Micro indisponible (${s.source})")
                 Notifications.showError(app)
                 callAudio.restore()
                 audio = null
@@ -95,6 +112,11 @@ object CallSession {
                 file.delete()
                 return@launch
             }
+            CallJournal.log(
+                app,
+                "Micro démarré (${r.usedSource ?: s.source}, ${r.routedInput ?: "entrée inconnue"}, ${r.usedChannels} canal(aux)), " +
+                    "${System.currentTimeMillis() - startedAt} ms après le décroché",
+            )
             recorder = r
             tempFile = file
             val call = LiveCall(startedAt, direction)
@@ -158,9 +180,11 @@ object CallSession {
         val info = CallInfoResolver(app).resolve(call.startedAt)
         val durationMs = endedAt - call.startedAt
         if (!Finalize.shouldKeep(file.length(), durationMs, s.filter, info, s.people)) {
+            CallJournal.log(app, "Enregistrement jeté : ${durationMs / 1000} s, ${file.length()} octets, filtre ${s.filter}")
             file.delete()
             return
         }
+        CallJournal.log(app, "Enregistrement gardé : ${durationMs / 1000} s")
         val id = UUID.randomUUID().toString()
         val rec = Recording(
             id = id,
@@ -178,6 +202,8 @@ object CallSession {
         AppLink.enqueue(app, rec, file, wave)
         AppLink.deliver(app)
         // Application absente ou injoignable : l'enregistrement attend dans le Helper.
-        if (AppLink.pendingCount(app) > 0) Notifications.showPending(app)
+        val pending = AppLink.pendingCount(app)
+        CallJournal.log(app, if (pending > 0) "Remise à l'application en attente ($pending)" else "Remis à l'application")
+        if (pending > 0) Notifications.showPending(app)
     }
 }

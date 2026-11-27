@@ -85,7 +85,9 @@ class CallAccessibilityService : AccessibilityService() {
     }
 
     private fun onState(state: Int) {
-        when (val action = tracker.onState(state)) {
+        val action = tracker.onState(state)
+        CallJournal.log(this, "État ${CallJournal.stateName(state)} → ${action ?: "rien"}")
+        when (action) {
             is CallStateTracker.Action.Start -> CallSession.start(this, action.direction)
             CallStateTracker.Action.Stop -> CallSession.stop(this)
             null -> Unit

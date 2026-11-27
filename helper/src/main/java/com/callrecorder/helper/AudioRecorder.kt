@@ -1,6 +1,8 @@
 package com.callrecorder.helper
 
 import android.content.Context
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Build
 import android.util.Log
@@ -21,6 +23,10 @@ import kotlin.math.sqrt
  * Stéréo d'abord (micro du bas et micro du haut, pour distinguer ma voix de celle de l'écouteur), mono si le
  * téléphone la refuse. Même débit : le fichier n'est pas plus lourd.
  * Le niveau sonore est relevé toutes les 200 ms pour dessiner la forme d'onde et détecter un enregistrement muet.
+ *
+ * Kit mains libres ou écouteurs Bluetooth connectés : les micros du téléphone sont imposés. Sinon Android
+ * enregistre le micro Bluetooth, qui ne capte que ma voix (en voiture, le correspondant sort des haut-parleurs :
+ * seuls les micros du téléphone l'entendent).
  */
 class AudioRecorder(private val context: Context) {
     // Lu par l'échantillonneur (fil principal), arrêté sur le fil du micro (CallSession).
@@ -30,6 +36,10 @@ class AudioRecorder(private val context: Context) {
     @Volatile private var peak = 0
 
     var usedSource: AudioSourceOption? = null
+        private set
+
+    /** Entrée réellement utilisée (« micro du téléphone », « Bluetooth »…), pour le journal. */
+    var routedInput: String? = null
         private set
 
     /** Nombre de canaux enregistrés (2 si la stéréo a été acceptée). */
@@ -42,6 +52,7 @@ class AudioRecorder(private val context: Context) {
             val r = newRecorder()
             try {
                 r.setAudioSource(source.source)
+                if (Build.VERSION.SDK_INT >= 28) phoneMicIfBluetooth()?.let { r.setPreferredDevice(it) }
                 r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
                 r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
                 r.setAudioChannels(channels)
@@ -53,6 +64,7 @@ class AudioRecorder(private val context: Context) {
                 recorder = r
                 usedSource = source
                 usedChannels = channels
+                routedInput = if (Build.VERSION.SDK_INT >= 28) r.routedDevice?.let { inputName(it.type) } else null
                 Log.i(TAG, "Enregistrement : ${source.name}, $channels canal(aux)")
                 startSampling(scope)
                 return true
@@ -95,6 +107,25 @@ class AudioRecorder(private val context: Context) {
     }
 
     @Suppress("DEPRECATION")
+    /** Micro intégré du téléphone, si une entrée Bluetooth (kit voiture, écouteurs) est connectée ; sinon null. */
+    private fun phoneMicIfBluetooth(): AudioDeviceInfo? {
+        if (Build.VERSION.SDK_INT < 28) return null
+        val inputs = context.getSystemService(AudioManager::class.java)?.getDevices(AudioManager.GET_DEVICES_INPUTS) ?: return null
+        val bluetooth = inputs.any {
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO || (Build.VERSION.SDK_INT >= 31 && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+        }
+        return if (bluetooth) inputs.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_MIC } else null
+    }
+
+    private fun inputName(type: Int) = when (type) {
+        AudioDeviceInfo.TYPE_BUILTIN_MIC -> "micro du téléphone"
+        AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth"
+        AudioDeviceInfo.TYPE_WIRED_HEADSET -> "casque filaire"
+        AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE -> "USB"
+        AudioDeviceInfo.TYPE_TELEPHONY -> "téléphonie"
+        else -> if (Build.VERSION.SDK_INT >= 31 && type == AudioDeviceInfo.TYPE_BLE_HEADSET) "Bluetooth LE" else "type $type"
+    }
+
     private fun newRecorder(): MediaRecorder =
         if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
 

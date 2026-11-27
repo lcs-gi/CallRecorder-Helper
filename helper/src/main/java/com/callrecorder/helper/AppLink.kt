@@ -41,6 +41,10 @@ object AppLink {
     private fun providerOwner(context: Context): String? =
         runCatching { context.packageManager.resolveContentProvider(Contract.AUTHORITY, 0)?.packageName }.getOrNull()
 
+    /** Derniers réglages reçus de l'application (sans l'appeler), sinon ceux par défaut. */
+    fun cachedSettings(context: Context): AppSettings =
+        AppSettings.fromJson(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("settings", null))
+
     /** Réglages de l'application ; les derniers connus si elle est injoignable, sinon ceux par défaut. */
     fun settings(context: Context): AppSettings {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
