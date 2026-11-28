@@ -20,7 +20,7 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.lcsgi.callrecorder.helper"
+        applicationId = "com.lcsgi.purecallrecorder.helper"
         minSdk = 26
         targetSdk = 36
         versionCode = 10000
