@@ -7,27 +7,25 @@ import org.json.JSONObject
 /** Appels à conserver. Tous les appels sont enregistrés ; le tri se fait à la fin, une fois le numéro connu. */
 enum class RecordFilter {
     ALL, CONTACTS, UNKNOWN,
-    /** Seulement les personnes de la liste choisie. */
+    /** Seulement les contacts à règle « Toujours » (décision dans [Finalize.decide]). */
     ONLY_LIST,
-    /** Tout le monde sauf les personnes de la liste choisie. */
+    /** Ancien mode « tout sauf la liste », lu seulement pour les anciens réglages ; traité comme [ALL]. */
+    @Deprecated("Lu pour les anciens réglages ; traité comme ALL")
     EXCEPT_LIST;
 
     /** Mode avec liste de personnes (fonction Pro dans l'application). */
     val usesList: Boolean get() = this == ONLY_LIST || this == EXCEPT_LIST
 
     /**
-     * [isContact] : null si on ne sait pas (permission Contacts refusée) → on garde.
-     * [number] et [people] servent aux modes avec liste ; un numéro masqué n'est jamais dans la liste.
+     * Modes généraux sans règle. [isContact] : null si on ne sait pas (permission Contacts refusée) → on garde.
+     * Les règles et ONLY_LIST se décident dans [Finalize.decide] ; ici ONLY_LIST jette, EXCEPT_LIST garde.
      */
-    fun keeps(isContact: Boolean?, hiddenNumber: Boolean, number: String? = null, people: List<Person> = emptyList()): Boolean {
-        val listed = !hiddenNumber && people.any { PhoneNumbers.same(it.number, number) }
-        return when (this) {
-            ALL -> true
-            CONTACTS -> isContact != false && !hiddenNumber
-            UNKNOWN -> isContact != true
-            ONLY_LIST -> listed
-            EXCEPT_LIST -> !listed
-        }
+    fun keeps(isContact: Boolean?, hiddenNumber: Boolean): Boolean = when (this) {
+        ALL -> true
+        CONTACTS -> isContact != false && !hiddenNumber
+        UNKNOWN -> isContact != true
+        ONLY_LIST -> false
+        EXCEPT_LIST -> true
     }
 }
 

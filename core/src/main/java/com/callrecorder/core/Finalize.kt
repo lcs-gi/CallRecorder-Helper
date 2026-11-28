@@ -10,16 +10,53 @@ data class CallInfo(
     val contactName: String?,
     /** null : impossible à savoir (permission Contacts refusée). */
     val isContact: Boolean?,
+    /** Clé du contact (permission Contacts du Helper) ; null ou vide : inconnue. */
+    val lookupKey: String? = null,
 )
+
+/** Garder ou jeter l'enregistrement ; [reason] ne contient ni numéro ni nom (journal du Helper). */
+data class Decision(val keep: Boolean, val reason: String)
 
 /** Décisions prises à la fin d'un appel, séparées du code Android pour être testées. */
 object Finalize {
     /** En dessous, l'appel a été raccroché aussitôt décroché : rien d'utile n'a été enregistré. */
     const val MIN_DURATION_MS = 1000L
 
-    fun shouldKeep(fileBytes: Long, durationMs: Long, filter: RecordFilter, info: CallInfo, people: List<Person> = emptyList()): Boolean =
-        fileBytes > 0 && durationMs >= MIN_DURATION_MS &&
-            filter.keeps(info.isContact, hiddenNumber = info.number == null, number = info.number, people = people)
+    // Ancienne décision par liste de personnes ; remplacée par decide (retirée à la tâche 4).
+    fun shouldKeep(fileBytes: Long, durationMs: Long, filter: RecordFilter, info: CallInfo, people: List<Person> = emptyList()): Boolean {
+        if (fileBytes <= 0 || durationMs < MIN_DURATION_MS) return false
+        val listed = info.number != null && people.any { PhoneNumbers.same(it.number, info.number) }
+        @Suppress("DEPRECATION")
+        return when (filter) {
+            RecordFilter.ONLY_LIST -> listed
+            RecordFilter.EXCEPT_LIST -> !listed
+            else -> filter.keeps(info.isContact, hiddenNumber = info.number == null)
+        }
+    }
+
+    /**
+     * Règles d'abord (un participant « Jamais » l'emporte, puis « Toujours »), sinon mode général.
+     * Un numéro masqué ne correspond à aucune règle. Le mode ONLY_LIST jette tout ce qu'aucune règle ne garde.
+     */
+    fun decide(filter: RecordFilter, rules: List<ContactRule>, participants: List<CallInfo>): Decision {
+        fun matches(r: ContactRule, p: CallInfo): Boolean {
+            if (PhoneNumbers.isHidden(p.number)) return false
+            if (PhoneNumbers.same(r.number, p.number)) return true
+            return !r.lookupKey.isNullOrEmpty() && r.lookupKey == p.lookupKey
+        }
+        fun has(keep: RuleKeep) = rules.any { r -> r.keep == keep && participants.any { matches(r, it) } }
+        if (has(RuleKeep.NEVER)) return Decision(false, "règle Jamais")
+        if (has(RuleKeep.ALWAYS)) return Decision(true, "règle Toujours")
+        val main = participants.firstOrNull()
+        @Suppress("DEPRECATION")
+        val keep = when (filter) {
+            RecordFilter.ALL, RecordFilter.EXCEPT_LIST -> true
+            RecordFilter.ONLY_LIST -> false
+            else -> filter.keeps(main?.isContact, hiddenNumber = PhoneNumbers.isHidden(main?.number))
+        }
+        val mode = if (filter == RecordFilter.EXCEPT_LIST) RecordFilter.ALL else filter
+        return Decision(keep, "mode $mode")
+    }
 
     /** Fichier de destination ; si le nom est déjà pris (deux appels dans la même seconde), préfixé par l'identifiant. */
     fun destination(dir: File, name: String, id: String): File =

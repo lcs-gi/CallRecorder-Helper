@@ -57,4 +57,11 @@ class FormatTest {
         assertFalse(RecordFilter.UNKNOWN.keeps(true, hiddenNumber = false))
         assertTrue(RecordFilter.UNKNOWN.keeps(null, hiddenNumber = true))
     }
+
+    @Test fun filtresAvecListeNeGardentRienSeuls() {
+        // Les listes ne sont plus un paramètre : la décision par règles est dans Finalize.decide.
+        assertFalse(RecordFilter.ONLY_LIST.keeps(true, hiddenNumber = false))
+        @Suppress("DEPRECATION")
+        assertTrue(RecordFilter.EXCEPT_LIST.keeps(false, hiddenNumber = false))
+    }
 }
