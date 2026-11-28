@@ -50,6 +50,38 @@ data class Person(val name: String?, val number: String) {
     }
 }
 
+/** Décision pour un contact : toujours garder ses appels, ou ne jamais les garder. */
+enum class RuleKeep { ALWAYS, NEVER }
+
+/** Règle par contact : [lookupKey] identifie le contact, [name] sert à l'affichage. */
+data class ContactRule(val number: String, val name: String?, val lookupKey: String?, val keep: RuleKeep) {
+    fun toJson(): JSONObject = JSONObject().put("number", number).apply {
+        name?.let { put("name", it) }
+        lookupKey?.let { put("lookup", it) }
+        put("keep", keep.name)
+    }
+
+    companion object {
+        fun listToJson(list: List<ContactRule>): String = JSONArray().apply { list.forEach { put(it.toJson()) } }.toString()
+
+        /** Entrées sans numéro ou avec un [RuleKeep] inconnu ignorées ; liste vide si le texte est absent ou illisible. */
+        fun listFromJson(text: String?): List<ContactRule> {
+            val a = text?.let { runCatching { JSONArray(it) }.getOrNull() } ?: return emptyList()
+            return (0 until a.length()).mapNotNull { i ->
+                val o = a.optJSONObject(i) ?: return@mapNotNull null
+                val number = o.optString("number").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val keep = runCatching { RuleKeep.valueOf(o.optString("keep")) }.getOrNull() ?: return@mapNotNull null
+                ContactRule(
+                    number = number,
+                    name = o.optString("name").takeIf { it.isNotBlank() },
+                    lookupKey = o.optString("lookup").takeIf { it.isNotBlank() },
+                    keep = keep,
+                )
+            }
+        }
+    }
+}
+
 /**
  * Source audio de MediaRecorder. Sans privilèges système, aucune ne donne le son de l'appel lui-même :
  * le correspondant n'est capté que par le micro, depuis l'écouteur ou le haut-parleur.
