@@ -102,15 +102,15 @@ enum class AudioQuality(val bitRate: Int, val sampleRate: Int) {
     HIGH(128_000, 48_000),
 }
 
-/**
- * Réglages choisis dans l'application. Le Helper les lit au début de chaque appel
- * ([Contract.SETTINGS]) : ils voyagent en JSON entre les deux applications.
- */
 data class BaseAndRules(val filter: RecordFilter, val rules: List<ContactRule>)
 
 /** Anciens champs `filter` et `people` du JSON, relus par les versions précédentes de l'application et du Helper. */
 data class LegacyFields(val filter: RecordFilter, val people: List<Person>)
 
+/**
+ * Réglages choisis dans l'application. Le Helper les lit au début de chaque appel
+ * ([Contract.SETTINGS]) : ils voyagent en JSON entre les deux applications.
+ */
 data class AppSettings(
     val autoRecord: Boolean = true,
     val filter: RecordFilter = RecordFilter.ALL,

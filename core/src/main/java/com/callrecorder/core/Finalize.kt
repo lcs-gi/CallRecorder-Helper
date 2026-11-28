@@ -80,6 +80,26 @@ object Finalize {
         entries.filter { it.date in (callStart - LOG_BEFORE_MS)..(callStart + LOG_AFTER_MS) }
             .minByOrNull { kotlin.math.abs(it.date - callStart) }
 
+    /**
+     * Participants de l'appel : l'entrée principale d'abord, puis les lignes entrantes ou sortantes
+     * écrites pendant l'appel (`main.date < date <= callEnd` : conférence, appel en attente).
+     * Manqués, refusés et messagerie sont exclus, les numéros masqués ignorés, les doublons dédoublonnés.
+     * Sans entrée principale : liste vide.
+     */
+    fun pickParticipants(entries: List<LogEntry>, main: LogEntry?, callEnd: Long): List<LogEntry> {
+        if (main == null) return emptyList()
+        val others = entries
+            .filter { direction(it.type) != null && it.date > main.date && it.date <= callEnd }
+            .sortedBy { it.date }
+        val result = mutableListOf(main)
+        for (e in others) {
+            if (PhoneNumbers.isHidden(e.number)) continue
+            if (result.any { PhoneNumbers.same(it.number, e.number) }) continue
+            result += e
+        }
+        return result
+    }
+
     /** Sens d'après le journal d'appels ; null si le journal ne permet pas de conclure. */
     fun direction(callLogType: Int?): Direction? = when (callLogType) {
         CallLog.Calls.INCOMING_TYPE, CallLog.Calls.ANSWERED_EXTERNALLY_TYPE -> Direction.INCOMING

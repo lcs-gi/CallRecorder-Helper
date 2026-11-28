@@ -195,4 +195,47 @@ class FinalizeTest {
         assertTrue(d.keep)
         assertEquals("mode ALL", d.reason)
     }
+
+    // --- Participants (conférence, appel mis en attente) : numéros fictifs ---
+
+    private val callEnd = 1_000_000L
+    private val main = Finalize.LogEntry("+33611111111", CallLog.Calls.INCOMING_TYPE, 500_000L)
+
+    @Test fun participantsKeepMainFirstAndLaterAnsweredOrOutgoingLines() {
+        val later = Finalize.LogEntry("+33622222222", CallLog.Calls.OUTGOING_TYPE, 600_000L)
+        val atEnd = Finalize.LogEntry("+33633333333", CallLog.Calls.INCOMING_TYPE, callEnd)
+        val r = Finalize.pickParticipants(listOf(atEnd, later, main), main, callEnd)
+        assertEquals(listOf("+33611111111", "+33622222222", "+33633333333"), r.map { it.number })
+    }
+
+    @Test fun participantsExcludeMissedRejectedVoicemailAndOutOfWindowLines() {
+        val entries = listOf(
+            Finalize.LogEntry("+33644444444", CallLog.Calls.MISSED_TYPE, 600_000L),
+            Finalize.LogEntry("+33655555555", CallLog.Calls.REJECTED_TYPE, 600_000L),
+            Finalize.LogEntry("+33666666666", CallLog.Calls.VOICEMAIL_TYPE, 600_000L),
+            Finalize.LogEntry("+33677777777", CallLog.Calls.INCOMING_TYPE, callEnd + 1),
+            Finalize.LogEntry("+33688888888", CallLog.Calls.INCOMING_TYPE, main.date),
+            main,
+        )
+        assertEquals(listOf("+33611111111"), Finalize.pickParticipants(entries, main, callEnd).map { it.number })
+    }
+
+    @Test fun participantsIgnoreHiddenNumbersAndDeduplicateSameNumber() {
+        val entries = listOf(
+            Finalize.LogEntry("-2", CallLog.Calls.INCOMING_TYPE, 600_000L),
+            Finalize.LogEntry(null, CallLog.Calls.INCOMING_TYPE, 610_000L),
+            Finalize.LogEntry("06 11 11 11 11", CallLog.Calls.OUTGOING_TYPE, 620_000L),
+            Finalize.LogEntry("+33622222222", CallLog.Calls.OUTGOING_TYPE, 630_000L),
+            Finalize.LogEntry("0622222222", CallLog.Calls.OUTGOING_TYPE, 640_000L),
+            main,
+        )
+        assertEquals(
+            listOf("+33611111111", "+33622222222"),
+            Finalize.pickParticipants(entries, main, callEnd).map { it.number },
+        )
+    }
+
+    @Test fun participantsWithoutMainEntryIsEmpty() {
+        assertEquals(emptyList<Finalize.LogEntry>(), Finalize.pickParticipants(listOf(main), null, callEnd))
+    }
 }

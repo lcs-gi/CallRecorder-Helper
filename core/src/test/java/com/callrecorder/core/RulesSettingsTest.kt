@@ -149,4 +149,11 @@ class RulesSettingsTest {
         assertEquals(RecordFilter.ONLY_LIST, onlyList.filter)
         assertEquals(people, onlyList.people)
     }
+
+    @Test fun missingBaseWithRulesFallsBackOnFilterAndExceptListBecomesAll() {
+        val only = AppSettings.fromJson("""{"filter":"ONLY_LIST","rules":[]}""")
+        assertEquals(RecordFilter.ONLY_LIST, only.filter)
+        val except = AppSettings.fromJson("""{"filter":"EXCEPT_LIST","rules":[]}""")
+        assertEquals(RecordFilter.ALL, except.filter)
+    }
 }
