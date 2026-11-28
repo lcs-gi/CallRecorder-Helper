@@ -1,0 +1,39 @@
+package com.callrecorder.helper
+
+import com.callrecorder.core.AppSettings
+import com.callrecorder.core.CallInfo
+import com.callrecorder.core.ContactRule
+import com.callrecorder.core.Direction
+import com.callrecorder.core.RuleKeep
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Fin d'appel : les règles du réglage décident, le journal ne contient ni numéro ni nom. */
+class CallEndTest {
+    private val number = "+33611111111"
+    private val participants = listOf(CallInfo(number, Direction.INCOMING, "Alice Test", true))
+
+    @Test fun neverRuleDiscardsAndJournalHasNoNumberNorName() {
+        val s = AppSettings(rules = listOf(ContactRule(number, "Alice Test", null, RuleKeep.NEVER)))
+        val v = CallEnd.judge(s, fileBytes = 5000, durationMs = 20_000, participants = participants)
+        assertFalse(v.keep)
+        assertEquals("Enregistrement jeté : règle Jamais", v.journal)
+        assertFalse(v.journal.contains("611111111"))
+        assertFalse(v.journal.contains("Alice"))
+    }
+
+    @Test fun alwaysRuleKeeps() {
+        val s = AppSettings(rules = listOf(ContactRule(number, null, null, RuleKeep.ALWAYS)))
+        val v = CallEnd.judge(s, 5000, 20_000, participants)
+        assertTrue(v.keep)
+        assertEquals("Enregistrement gardé : 20 s", v.journal)
+    }
+
+    @Test fun emptyFileIsDiscardedWhateverTheRules() {
+        val v = CallEnd.judge(AppSettings(), 0, 20_000, participants)
+        assertFalse(v.keep)
+        assertEquals("Enregistrement jeté : fichier vide", v.journal)
+    }
+}

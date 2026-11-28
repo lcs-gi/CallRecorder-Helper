@@ -180,13 +180,12 @@ object CallSession {
         val participants = CallInfoResolver(app).resolve(call.startedAt, endedAt)
         val info = participants.first()
         val durationMs = endedAt - call.startedAt
-        // TODO tâche 7 : règles et participants
-        if (!Finalize.shouldKeep(file.length(), durationMs, s.filter, s.rules, participants).keep) {
-            CallJournal.log(app, "Enregistrement jeté : ${durationMs / 1000} s, ${file.length()} octets, filtre ${s.filter}")
+        val verdict = CallEnd.judge(s, file.length(), durationMs, participants)
+        CallJournal.log(app, verdict.journal)
+        if (!verdict.keep) {
             file.delete()
             return
         }
-        CallJournal.log(app, "Enregistrement gardé : ${durationMs / 1000} s")
         val id = UUID.randomUUID().toString()
         val rec = Recording(
             id = id,

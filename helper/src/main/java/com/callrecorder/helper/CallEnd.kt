@@ -1,0 +1,17 @@
+package com.callrecorder.helper
+
+import com.callrecorder.core.AppSettings
+import com.callrecorder.core.CallInfo
+import com.callrecorder.core.Finalize
+
+/** Décision de fin d'appel ; [journal] ne contient ni numéro ni nom. */
+data class CallEndVerdict(val keep: Boolean, val journal: String)
+
+/** Fin d'appel pure (sans Android), pour être testée : applique les règles et le mode des réglages. */
+object CallEnd {
+    fun judge(settings: AppSettings, fileBytes: Long, durationMs: Long, participants: List<CallInfo>): CallEndVerdict {
+        val d = Finalize.shouldKeep(fileBytes, durationMs, settings.filter, settings.rules, participants)
+        return if (d.keep) CallEndVerdict(true, "Enregistrement gardé : ${durationMs / 1000} s")
+        else CallEndVerdict(false, "Enregistrement jeté : ${d.reason}")
+    }
+}
