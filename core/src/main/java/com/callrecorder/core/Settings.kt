@@ -106,6 +106,11 @@ enum class AudioQuality(val bitRate: Int, val sampleRate: Int) {
  * Réglages choisis dans l'application. Le Helper les lit au début de chaque appel
  * ([Contract.SETTINGS]) : ils voyagent en JSON entre les deux applications.
  */
+data class BaseAndRules(val filter: RecordFilter, val rules: List<ContactRule>)
+
+/** Anciens champs `filter` et `people` du JSON, relus par les versions précédentes de l'application et du Helper. */
+data class LegacyFields(val filter: RecordFilter, val people: List<Person>)
+
 data class AppSettings(
     val autoRecord: Boolean = true,
     val filter: RecordFilter = RecordFilter.ALL,
@@ -118,23 +123,43 @@ data class AppSettings(
     val autoSpeaker: Boolean = false,
     /** Volume de l'écouteur au maximum pendant l'appel, rétabli ensuite. */
     val boostVolume: Boolean = false,
-    /** Liste des modes [RecordFilter.ONLY_LIST] et [RecordFilter.EXCEPT_LIST]. */
-    val people: List<Person> = emptyList(),
+    /** Règles par contact (« Toujours » / « Jamais »), prioritaires sur [filter]. */
+    val rules: List<ContactRule> = emptyList(),
     /** Pro : retranscription de chaque appel sur le téléphone (utilisé par l'application seulement). */
     val autoTranscribe: Boolean = true,
     /** Assistant de réglage du son : le prochain appel avant cette heure (ms) sert de test et n'est pas enregistré. */
     val calibrateUntil: Long = 0,
 ) {
+    /**
+     * Anciens champs pour les versions sans règles : ONLY_LIST + numéros « Toujours » ; Tous avec des « Jamais »
+     * → EXCEPT_LIST + numéros « Jamais » (les « Toujours » sont inutiles en mode Tous) ; sinon le mode, sans liste.
+     */
+    @Suppress("DEPRECATION")
+    fun legacyFields(): LegacyFields {
+        val base = if (filter == RecordFilter.EXCEPT_LIST) RecordFilter.ALL else filter
+        fun people(keep: RuleKeep) = rules.filter { it.keep == keep }.map { Person(it.name, it.number) }
+        return when (base) {
+            RecordFilter.ONLY_LIST -> LegacyFields(base, people(RuleKeep.ALWAYS))
+            RecordFilter.ALL -> people(RuleKeep.NEVER).let {
+                if (it.isEmpty()) LegacyFields(base, emptyList()) else LegacyFields(RecordFilter.EXCEPT_LIST, it)
+            }
+            else -> LegacyFields(base, emptyList())
+        }
+    }
+
     fun toJson(): String = JSONObject().apply {
+        val legacy = legacyFields()
         put("auto", autoRecord)
-        put("filter", filter.name)
+        put("base", (if (filter == RecordFilter.EXCEPT_LIST) RecordFilter.ALL else filter).name)
+        put("rules", JSONArray(ContactRule.listToJson(rules)))
+        put("filter", legacy.filter.name)
         put("source", source.name)
         put("quality", quality.name)
         put("autoDelete", autoDeleteDays)
         put("notify", notifyAfterCall)
         put("speaker", autoSpeaker)
         put("boost", boostVolume)
-        put("people", JSONArray(Person.listToJson(people)))
+        put("people", JSONArray(Person.listToJson(legacy.people)))
         put("transcribe", autoTranscribe)
         put("calibrateUntil", calibrateUntil)
     }.toString()
@@ -142,20 +167,48 @@ data class AppSettings(
     companion object {
         val AUTO_DELETE_CHOICES = listOf(0, 7, 30, 90, 365)
 
+        /**
+         * Anciens `filter` + `people` → mode général + règles : ONLY_LIST → règles « Toujours » ;
+         * EXCEPT_LIST → ALL + règles « Jamais » ; les autres modes → aucune règle. Sans clé de contact.
+         */
+        @Suppress("DEPRECATION")
+        fun convertLegacy(filter: RecordFilter, people: List<Person>): BaseAndRules {
+            fun rules(keep: RuleKeep) = people.map { ContactRule(it.number, it.name, null, keep) }
+            return when (filter) {
+                RecordFilter.ONLY_LIST -> BaseAndRules(filter, rules(RuleKeep.ALWAYS))
+                RecordFilter.EXCEPT_LIST -> BaseAndRules(RecordFilter.ALL, rules(RuleKeep.NEVER))
+                else -> BaseAndRules(filter, emptyList())
+            }
+        }
+
         /** Valeurs par défaut pour ce qui manque ou est illisible (versions différentes des deux applications). */
         fun fromJson(text: String?): AppSettings {
             val o = text?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return AppSettings()
             val d = AppSettings()
+            // `rules` présent (même vide) : `base` et `rules` font foi. Sinon JSON d'une ancienne version : conversion.
+            val modes = if (o.has("rules")) {
+                @Suppress("DEPRECATION")
+                val base = enumOr(o.optString("base").ifEmpty { o.optString("filter") }, d.filter)
+                BaseAndRules(
+                    if (base == RecordFilter.EXCEPT_LIST) RecordFilter.ALL else base,
+                    ContactRule.listFromJson(o.optJSONArray("rules")?.toString()),
+                )
+            } else {
+                convertLegacy(
+                    enumOr(o.optString("filter"), d.filter),
+                    Person.listFromJson(o.optJSONArray("people")?.toString()),
+                )
+            }
             return AppSettings(
                 autoRecord = o.optBoolean("auto", d.autoRecord),
-                filter = enumOr(o.optString("filter"), d.filter),
+                filter = modes.filter,
                 source = enumOr(o.optString("source"), d.source),
                 quality = enumOr(o.optString("quality"), d.quality),
                 autoDeleteDays = o.optInt("autoDelete", d.autoDeleteDays),
                 notifyAfterCall = o.optBoolean("notify", d.notifyAfterCall),
                 autoSpeaker = o.optBoolean("speaker", d.autoSpeaker),
                 boostVolume = o.optBoolean("boost", d.boostVolume),
-                people = Person.listFromJson(o.optJSONArray("people")?.toString()),
+                rules = modes.rules,
                 autoTranscribe = o.optBoolean("transcribe", d.autoTranscribe),
                 calibrateUntil = o.optLong("calibrateUntil", d.calibrateUntil),
             )

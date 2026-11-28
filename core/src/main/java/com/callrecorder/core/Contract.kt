@@ -11,7 +11,9 @@ data class LiveCall(val startedAt: Long, val direction: Direction)
  *
  * L'application expose un ContentProvider ([AUTHORITY]) que seul le Helper peut appeler
  * (nom de paquet et certificat vérifiés, voir [Signatures]) :
- * - [SETTINGS] : `query` → une ligne, colonne [COLUMN_JSON] = [AppSettings] en JSON ;
+ * - [SETTINGS] : `query` → une ligne, colonne [COLUMN_JSON] = [AppSettings] en JSON
+ *   (`base` + `rules` ; les champs `filter` et `people` des versions précédentes sont aussi écrits, calculés,
+ *   pour qu'un ancien Helper lise un JSON nouveau. [VERSION] reste 1 : l'évolution est compatible) ;
  * - [incoming] : `openFile("w")` → le Helper y écrit l'audio (`<id>.m4a`) et la forme d'onde (`<id>.wave`) ;
  * - [RECORDINGS] : `insert` avec [COLUMN_JSON] = [Recording] en JSON, une fois les fichiers écrits ;
  * - `call` [METHOD_LIVE_START] / [METHOD_LIVE_STOP] : début et fin d'un enregistrement.

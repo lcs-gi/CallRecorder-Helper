@@ -180,7 +180,7 @@ object CallSession {
         val info = CallInfoResolver(app).resolve(call.startedAt)
         val durationMs = endedAt - call.startedAt
         // TODO tâche 7 : règles et participants
-        if (!Finalize.shouldKeep(file.length(), durationMs, s.filter, emptyList(), listOf(info)).keep) {
+        if (!Finalize.shouldKeep(file.length(), durationMs, s.filter, s.rules, listOf(info)).keep) {
             CallJournal.log(app, "Enregistrement jeté : ${durationMs / 1000} s, ${file.length()} octets, filtre ${s.filter}")
             file.delete()
             return
