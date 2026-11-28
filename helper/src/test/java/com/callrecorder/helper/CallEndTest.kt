@@ -19,7 +19,7 @@ class CallEndTest {
         val s = AppSettings(rules = listOf(ContactRule(number, "Alice Test", null, RuleKeep.NEVER)))
         val v = CallEnd.judge(s, fileBytes = 5000, durationMs = 20_000, participants = participants)
         assertFalse(v.keep)
-        assertEquals("Enregistrement jeté : règle Jamais", v.journal)
+        assertEquals("Enregistrement jeté : règle Jamais (20 s, 5000 octets)", v.journal)
         assertFalse(v.journal.contains("611111111"))
         assertFalse(v.journal.contains("Alice"))
     }
@@ -34,6 +34,6 @@ class CallEndTest {
     @Test fun emptyFileIsDiscardedWhateverTheRules() {
         val v = CallEnd.judge(AppSettings(), 0, 20_000, participants)
         assertFalse(v.keep)
-        assertEquals("Enregistrement jeté : fichier vide", v.journal)
+        assertEquals("Enregistrement jeté : fichier vide (20 s, 0 octets)", v.journal)
     }
 }

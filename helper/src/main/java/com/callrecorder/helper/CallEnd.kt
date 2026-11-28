@@ -12,6 +12,6 @@ object CallEnd {
     fun judge(settings: AppSettings, fileBytes: Long, durationMs: Long, participants: List<CallInfo>): CallEndVerdict {
         val d = Finalize.shouldKeep(fileBytes, durationMs, settings.filter, settings.rules, participants)
         return if (d.keep) CallEndVerdict(true, "Enregistrement gardé : ${durationMs / 1000} s")
-        else CallEndVerdict(false, "Enregistrement jeté : ${d.reason}")
+        else CallEndVerdict(false, "Enregistrement jeté : ${d.reason} (${durationMs / 1000} s, $fileBytes octets)")
     }
 }

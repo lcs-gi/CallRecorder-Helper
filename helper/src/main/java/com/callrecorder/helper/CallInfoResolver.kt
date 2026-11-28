@@ -26,18 +26,9 @@ class CallInfoResolver(private val context: Context) {
      * Sans `READ_CONTACTS` : `lookupKey` et `isContact` restent null.
      */
     suspend fun resolve(callStart: Long, callEnd: Long): List<CallInfo> {
-        var entries = emptyList<Finalize.LogEntry>()
-        var main: Finalize.LogEntry? = null
-        if (has(Manifest.permission.READ_CALL_LOG)) {
-            // Le journal est parfois écrit avec un peu de retard.
-            for (attempt in 0 until 5) {
-                delay(800)
-                entries = callsAround(callStart, callEnd)
-                main = Finalize.pickLogEntry(entries, callStart)
-                if (main != null) break
-            }
-        }
-        val participants = Finalize.pickParticipants(entries, main, callEnd)
+        val participants = if (has(Manifest.permission.READ_CALL_LOG)) {
+            CallLogPoll.participants(callStart, callEnd) { callsAround(callStart, callEnd) }
+        } else emptyList()
         if (participants.isEmpty()) return listOf(info(null, null))
         return participants.map { info(it.number, it.type) }
     }
