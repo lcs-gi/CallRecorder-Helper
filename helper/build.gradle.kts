@@ -26,12 +26,13 @@ android {
         versionCode = 10000
         versionName = "1.0.0"
         // Empreintes SHA-256 acceptées pour l'application CallRecorder, en plus de la clé du Helper lui-même.
-        // Séparées par des virgules. Aujourd'hui : clé d'upload (builds release locaux de l'application).
-        // À ajouter avant la première release publique : certificat « Clé de signature d'application » de la
-        // Play Console (Play App Signing), voir README.
+        // Séparées par des virgules : clé d'upload (builds release locaux de l'application), puis clés de signature
+        // Play App Signing de la Play Console (classique et post-quantique), relevées le 2026-11-28. Voir README.
         buildConfigField(
             "String", "TRUSTED_APP_CERTS",
-            "\"11:3B:71:26:AC:84:6B:20:A8:1D:49:00:1A:DB:1D:FD:81:3F:2F:6C:9F:1B:D8:40:16:E1:BA:5C:A4:99:02:F9\"",
+            "\"11:3B:71:26:AC:84:6B:20:A8:1D:49:00:1A:DB:1D:FD:81:3F:2F:6C:9F:1B:D8:40:16:E1:BA:5C:A4:99:02:F9," +
+                "1D:6A:A8:F5:B1:86:89:43:AD:78:E9:56:C3:D2:0F:A0:20:55:CC:D6:A8:6F:E4:A3:14:37:C4:15:F0:DC:F3:46," +
+                "52:66:24:94:C1:9E:E8:5F:C1:BD:88:E2:C2:74:25:9D:48:43:7E:B4:DE:2B:88:7B:60:88:48:5F:A9:BA:7D:B6\"",
         )
     }
 
