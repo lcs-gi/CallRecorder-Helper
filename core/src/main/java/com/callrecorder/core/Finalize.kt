@@ -22,21 +22,20 @@ object Finalize {
     /** En dessous, l'appel a été raccroché aussitôt décroché : rien d'utile n'a été enregistré. */
     const val MIN_DURATION_MS = 1000L
 
-    // Ancienne décision par liste de personnes ; remplacée par decide (retirée à la tâche 4).
-    fun shouldKeep(fileBytes: Long, durationMs: Long, filter: RecordFilter, info: CallInfo, people: List<Person> = emptyList()): Boolean {
-        if (fileBytes <= 0 || durationMs < MIN_DURATION_MS) return false
-        val listed = info.number != null && people.any { PhoneNumbers.same(it.number, info.number) }
-        @Suppress("DEPRECATION")
-        return when (filter) {
-            RecordFilter.ONLY_LIST -> listed
-            RecordFilter.EXCEPT_LIST -> !listed
-            else -> filter.keeps(info.isContact, hiddenNumber = info.number == null)
-        }
+    /**
+     * Décision complète : fichier vide ou appel trop court jeté d'abord, puis [decide].
+     * [participants] : le premier doit être le numéro principal (celui choisi par [pickLogEntry]), le mode général se juge sur lui.
+     */
+    fun shouldKeep(fileBytes: Long, durationMs: Long, filter: RecordFilter, rules: List<ContactRule>, participants: List<CallInfo>): Decision {
+        if (fileBytes <= 0) return Decision(false, "fichier vide")
+        if (durationMs < MIN_DURATION_MS) return Decision(false, "durée < 1 s")
+        return decide(filter, rules, participants)
     }
 
     /**
      * Règles d'abord (un participant « Jamais » l'emporte, puis « Toujours »), sinon mode général.
      * Un numéro masqué ne correspond à aucune règle. Le mode ONLY_LIST jette tout ce qu'aucune règle ne garde.
+     * [participants] : le premier doit être le numéro principal (celui choisi par [pickLogEntry]), le mode général se juge sur lui.
      */
     fun decide(filter: RecordFilter, rules: List<ContactRule>, participants: List<CallInfo>): Decision {
         fun matches(r: ContactRule, p: CallInfo): Boolean {

@@ -20,29 +20,42 @@ class FinalizeTest {
     private val hidden = CallInfo(null, null, null, isContact = false)
     private val noContactsPermission = CallInfo("+33612345678", null, null, isContact = null)
 
-    @Test fun appelNormalConserve() = assertTrue(Finalize.shouldKeep(50_000, 60_000, RecordFilter.ALL, contact))
+    @Test fun appelNormalConserve() = assertTrue(Finalize.shouldKeep(50_000, 60_000, RecordFilter.ALL, emptyList(), listOf(contact)).keep)
 
     @Test fun fichierVideOuAppelTropCourtJete() {
         // MediaRecorder n'a rien écrit (source refusée en cours de route, ou stop() en échec).
-        assertFalse(Finalize.shouldKeep(0, 60_000, RecordFilter.ALL, contact))
+        assertFalse(Finalize.shouldKeep(0, 60_000, RecordFilter.ALL, emptyList(), listOf(contact)).keep)
         // Raccroché aussitôt décroché.
-        assertFalse(Finalize.shouldKeep(2_000, 999, RecordFilter.ALL, contact))
-        assertTrue(Finalize.shouldKeep(2_000, Finalize.MIN_DURATION_MS, RecordFilter.ALL, contact))
+        assertFalse(Finalize.shouldKeep(2_000, 999, RecordFilter.ALL, emptyList(), listOf(contact)).keep)
+        assertTrue(Finalize.shouldKeep(2_000, Finalize.MIN_DURATION_MS, RecordFilter.ALL, emptyList(), listOf(contact)).keep)
+    }
+
+    @Test fun fichierVideOuDureeCourteJetesMemeAvecRegleToujours() {
+        val toujours = listOf(rule("+33612345678", RuleKeep.ALWAYS))
+        assertEquals(Decision(false, "fichier vide"), Finalize.shouldKeep(0, 60_000, RecordFilter.ALL, toujours, listOf(contact)))
+        assertEquals(Decision(false, "durée < 1 s"), Finalize.shouldKeep(50_000, 999, RecordFilter.ALL, toujours, listOf(contact)))
+    }
+
+    @Test fun seuilDUneSecondeEtFichierNonVideDelequentADecide() {
+        val jamais = listOf(rule("+33612345678", RuleKeep.NEVER))
+        val toujours = listOf(rule("+33612345678", RuleKeep.ALWAYS))
+        assertFalse(Finalize.shouldKeep(50_000, 1_000, RecordFilter.ALL, jamais, listOf(contact)).keep)
+        assertTrue(Finalize.shouldKeep(50_000, 1_000, RecordFilter.UNKNOWN, toujours, listOf(contact)).keep)
     }
 
     @Test fun filtreContactsUniquement() {
-        assertTrue(Finalize.shouldKeep(1, 5_000, RecordFilter.CONTACTS, contact))
-        assertFalse(Finalize.shouldKeep(1, 5_000, RecordFilter.CONTACTS, stranger))
-        assertFalse(Finalize.shouldKeep(1, 5_000, RecordFilter.CONTACTS, hidden))
+        assertTrue(Finalize.shouldKeep(1, 5_000, RecordFilter.CONTACTS, emptyList(), listOf(contact)).keep)
+        assertFalse(Finalize.shouldKeep(1, 5_000, RecordFilter.CONTACTS, emptyList(), listOf(stranger)).keep)
+        assertFalse(Finalize.shouldKeep(1, 5_000, RecordFilter.CONTACTS, emptyList(), listOf(hidden)).keep)
         // Permission Contacts refusée : on ne jette pas un appel qui est peut-être celui d'un contact.
-        assertTrue(Finalize.shouldKeep(1, 5_000, RecordFilter.CONTACTS, noContactsPermission))
+        assertTrue(Finalize.shouldKeep(1, 5_000, RecordFilter.CONTACTS, emptyList(), listOf(noContactsPermission)).keep)
     }
 
     @Test fun filtreNumerosInconnusUniquement() {
-        assertFalse(Finalize.shouldKeep(1, 5_000, RecordFilter.UNKNOWN, contact))
-        assertTrue(Finalize.shouldKeep(1, 5_000, RecordFilter.UNKNOWN, stranger))
-        assertTrue(Finalize.shouldKeep(1, 5_000, RecordFilter.UNKNOWN, hidden))
-        assertTrue(Finalize.shouldKeep(1, 5_000, RecordFilter.UNKNOWN, noContactsPermission))
+        assertFalse(Finalize.shouldKeep(1, 5_000, RecordFilter.UNKNOWN, emptyList(), listOf(contact)).keep)
+        assertTrue(Finalize.shouldKeep(1, 5_000, RecordFilter.UNKNOWN, emptyList(), listOf(stranger)).keep)
+        assertTrue(Finalize.shouldKeep(1, 5_000, RecordFilter.UNKNOWN, emptyList(), listOf(hidden)).keep)
+        assertTrue(Finalize.shouldKeep(1, 5_000, RecordFilter.UNKNOWN, emptyList(), listOf(noContactsPermission)).keep)
     }
 
     @Test fun nomDejaPrisNEcrasePasLAncienFichier() {
@@ -64,25 +77,6 @@ class FinalizeTest {
         assertNull(Finalize.direction(CallLog.Calls.REJECTED_TYPE))
         assertNull(Finalize.direction(CallLog.Calls.VOICEMAIL_TYPE))
         assertNull(Finalize.direction(null))
-    }
-
-    // Liste choisie : Marie y figure, enregistrée avec un autre format de numéro.
-    private val people = listOf(Person("Marie", "06 12 34 56 78"))
-
-    @Test fun seulementCesPersonnes() {
-        assertTrue(Finalize.shouldKeep(1, 5_000, RecordFilter.ONLY_LIST, contact, people))
-        assertFalse(Finalize.shouldKeep(1, 5_000, RecordFilter.ONLY_LIST, stranger, people))
-        assertFalse(Finalize.shouldKeep(1, 5_000, RecordFilter.ONLY_LIST, hidden, people))
-        // Liste vide : rien n'est conservé.
-        assertFalse(Finalize.shouldKeep(1, 5_000, RecordFilter.ONLY_LIST, contact))
-    }
-
-    @Test fun tousSaufCesPersonnes() {
-        assertFalse(Finalize.shouldKeep(1, 5_000, RecordFilter.EXCEPT_LIST, contact, people))
-        assertTrue(Finalize.shouldKeep(1, 5_000, RecordFilter.EXCEPT_LIST, stranger, people))
-        assertTrue(Finalize.shouldKeep(1, 5_000, RecordFilter.EXCEPT_LIST, hidden, people))
-        // Fonctionne même sans la permission Contacts du Helper : seule la comparaison des numéros compte.
-        assertFalse(Finalize.shouldKeep(1, 5_000, RecordFilter.EXCEPT_LIST, noContactsPermission, people))
     }
 
     // Deux appels successifs : on raccroche à 18:57:45 et on compose aussitôt un autre numéro.
