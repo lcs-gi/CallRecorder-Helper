@@ -1,11 +1,9 @@
 package com.callrecorder.helper
 
+import android.provider.Settings
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.InfiniteRepeatableSpec
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -18,6 +16,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -27,9 +26,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccessibilityNew
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Calculate
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -42,13 +41,20 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
@@ -57,47 +63,62 @@ import kotlinx.coroutines.delay
 fun AccessibilityGuideSection(
     accessibilityEnabled: Boolean,
     modifier: Modifier = Modifier,
-    still: Boolean = LocalInspectionMode.current,
+    still: Boolean = LocalInspectionMode.current || animationsDisabled(),
+    initialStep: Int = 0,
 ) {
-    if (!accessibilityEnabled) AccessibilityGuide(modifier, still)
+    if (!accessibilityEnabled) AccessibilityGuide(modifier, still, initialStep)
+}
+
+/** Vrai si l'utilisateur a coupé les animations d'Android (échelle de durée à 0). */
+@Composable
+private fun animationsDisabled(): Boolean {
+    val resolver = LocalContext.current.contentResolver
+    return remember { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
 }
 
 /**
- * Trois étapes en boucle dessinées dans un mini-écran de téléphone (traduites, clair/sombre, aucun fichier vidéo).
- * Toucher passe à l'étape suivante. Au repos (aperçus, captures) : première étape, sans mouvement.
+ * Quatre étapes en boucle, chacune imitant un écran de réglages (traduites, clair/sombre, aucun fichier vidéo).
+ * Toucher l'encart passe à l'étape suivante. Au repos (aperçus, captures, animations coupées) : pas de défilement.
  */
 @Composable
-private fun AccessibilityGuide(modifier: Modifier, still: Boolean) {
-    var step by remember { mutableIntStateOf(0) }
+private fun AccessibilityGuide(modifier: Modifier, still: Boolean, initialStep: Int) {
+    var step by remember { mutableIntStateOf(initialStep) }
+    val phase = remember { Animatable(STILL_PHASE) }
     if (!still) LaunchedEffect(step) {
-        delay(STEP_MS)
+        phase.snapTo(0f)
+        phase.animateTo(1f, tween(STEP_MS, easing = LinearEasing))
+        if (step == STEPS - 1) delay(LOOP_PAUSE_MS)
         step = (step + 1) % STEPS
     }
+    val p = if (still) STILL_PHASE else phase.value
+    val appName = stringResource(R.string.app_name)
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.large,
-        modifier = modifier.fillMaxWidth().clickable { step = (step + 1) % STEPS },
+        modifier = modifier.fillMaxWidth()
+            .clickable(onClickLabel = stringResource(R.string.guide_next)) { step = (step + 1) % STEPS },
     ) {
-        Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.padding(16.dp)) {
             Text(stringResource(R.string.guide_title), style = MaterialTheme.typography.titleSmall)
+            Text(
+                stringResource(R.string.guide_progress, step + 1, STEPS),
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary,
+            )
             Spacer(Modifier.height(12.dp))
-            val frame: @Composable (Int) -> Unit = { s ->
-                PhoneScreen {
-                    when (s) {
-                        0 -> RestrictedFrame(still)
-                        1 -> SettingsFrame(still)
-                        else -> SwitchFrame(still)
-                    }
-                }
-            }
-            if (still) frame(step) else AnimatedContent(
+            if (still) MockScreen(step, p, appName) else AnimatedContent(
                 targetState = step,
                 transitionSpec = { fadeIn(tween(250)) togetherWith fadeOut(tween(250)) },
                 label = "guide",
-            ) { s -> frame(s) }
+            ) { s -> MockScreen(s, p, appName) }
             Spacer(Modifier.height(12.dp))
+            val caption = when (step) {
+                0 -> stringResource(R.string.guide_step_1)
+                1 -> stringResource(R.string.guide_step_2, appName)
+                2 -> stringResource(R.string.guide_step_3)
+                else -> stringResource(R.string.guide_step_4)
+            }
             Text(
-                stringResource(CAPTIONS[step]), style = MaterialTheme.typography.bodyMedium,
-                textAlign = TextAlign.Center, modifier = Modifier.heightIn(min = 60.dp),
+                caption, style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).semantics { liveRegion = LiveRegionMode.Polite },
             )
             Spacer(Modifier.height(8.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -112,106 +133,169 @@ private fun AccessibilityGuide(modifier: Modifier, still: Boolean) {
     }
 }
 
-/** Mini-écran de téléphone : cadre arrondi et fond de l'écran. */
+/**
+ * Un mini-écran de réglages : barre de titre (retour + titre) et contenu. [p] va de 0 à 1 pendant l'étape :
+ * pause, doigt qui apparaît, toucher (la cible change de fond), doigt qui s'efface, résultat visible.
+ */
 @Composable
-private fun PhoneScreen(content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(20.dp)
+private fun MockScreen(step: Int, p: Float, appName: String) {
+    val shape = RoundedCornerShape(16.dp)
+    val title = when (step) {
+        0 -> stringResource(R.string.guide_mock_accessibility)
+        1 -> stringResource(R.string.guide_mock_installed)
+        else -> appName
+    }
     Box(
-        Modifier.width(240.dp).height(150.dp).clip(shape)
+        Modifier.fillMaxWidth().height(SCREEN_HEIGHT).clip(shape)
             .background(MaterialTheme.colorScheme.surface)
-            .border(3.dp, MaterialTheme.colorScheme.outline, shape)
-            .padding(12.dp),
-    ) { content() }
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
+    ) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(12.dp))
+                Text(title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            val touched = p >= TOUCH_AT
+            when (step) {
+                0 -> Column(Modifier.padding(horizontal = 8.dp)) {
+                    MockRow(stringResource(R.string.guide_mock_screen_reader), p = p, target = false, icon = Icons.Filled.Mic, hideIcon = true)
+                    MockRow(stringResource(R.string.guide_mock_visibility), p = p, target = false, icon = Icons.Filled.Mic, hideIcon = true)
+                    MockRow(stringResource(R.string.guide_mock_installed), p = p, target = true, icon = Icons.Filled.Mic, hideIcon = true)
+                    MockRow(stringResource(R.string.guide_mock_interaction), p = p, target = false, icon = Icons.Filled.Mic, hideIcon = true)
+                }
+                1 -> Column(Modifier.padding(horizontal = 8.dp)) {
+                    MockRow(appName, p = p, target = true, icon = Icons.Filled.Mic, tint = MaterialTheme.colorScheme.primaryContainer)
+                    MockRow(stringResource(R.string.guide_mock_other_app), p = p, target = false, icon = Icons.Filled.Calculate, tint = MaterialTheme.colorScheme.secondaryContainer)
+                }
+                else -> Column(Modifier.padding(horizontal = 8.dp)) {
+                    SwitchRow(stringResource(R.string.guide_mock_use, appName), p = p, touchedNow = step == 2, switchOn = step == 3 || touched)
+                }
+            }
+        }
+        if (step == 3) ConfirmDialog(appName, p)
+    }
 }
 
-/** Cercle qui s'élargit : le toucher. */
+/** Ligne de liste de réglages ; la cible est en gras, prend un fond au toucher et reçoit le doigt. */
 @Composable
-private fun Touch(progress: Float, modifier: Modifier = Modifier) {
+private fun MockRow(
+    label: String, p: Float, target: Boolean, icon: ImageVector, hideIcon: Boolean = false,
+    tint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primaryContainer,
+) {
+    val highlighted = target && p >= TOUCH_AT
+    Box(Modifier.fillMaxWidth().height(ROW_HEIGHT)) {
+        Row(
+            Modifier.fillMaxSize().clip(MaterialTheme.shapes.small)
+                .background(if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
+                .padding(horizontal = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (!hideIcon) {
+                Box(Modifier.size(28.dp).clip(CircleShape).background(tint), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+            }
+            Text(
+                label, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                fontWeight = if (target) FontWeight.SemiBold else FontWeight.Normal,
+            )
+        }
+        if (target) Finger(p, Modifier.align(BiasAlignment(0.3f, 0f)))
+    }
+}
+
+/** Ligne « Utiliser … » avec son interrupteur, qui passe à activé au toucher. */
+@Composable
+private fun SwitchRow(label: String, p: Float, touchedNow: Boolean, switchOn: Boolean) {
+    val highlighted = touchedNow && p >= TOUCH_AT
+    Box(Modifier.fillMaxWidth().height(ROW_HEIGHT + 8.dp)) {
+        Row(
+            Modifier.fillMaxSize().clip(MaterialTheme.shapes.small)
+                .background(if (highlighted) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface)
+                .padding(start = 10.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                label, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            )
+            Switch(checked = switchOn, onCheckedChange = null, modifier = Modifier.scale(0.85f))
+        }
+        if (touchedNow) Finger(p, Modifier.align(Alignment.CenterEnd).padding(end = 40.dp))
+    }
+}
+
+/** Boîte de confirmation par-dessus l'écran : « Autoriser » est touché. */
+@Composable
+private fun ConfirmDialog(appName: String, p: Float) {
+    val highlighted = p >= TOUCH_AT
     Box(
-        modifier.size(36.dp).scale(0.5f + progress).graphicsLayer { alpha = 1f - progress }
-            .border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape),
+        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.scrim.copy(alpha = 0.45f)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+                Text(stringResource(R.string.guide_mock_dialog, appName), style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
+                    DialogButton(stringResource(R.string.guide_mock_deny), highlighted = false, p = p, target = false)
+                    Spacer(Modifier.width(8.dp))
+                    DialogButton(stringResource(R.string.action_allow), highlighted = highlighted, p = p, target = true)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DialogButton(label: String, highlighted: Boolean, p: Float, target: Boolean) {
+    Box(contentAlignment = Alignment.Center) {
+        Text(
+            label, style = MaterialTheme.typography.labelLarge,
+            color = if (highlighted) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+            fontWeight = if (target) FontWeight.Bold else FontWeight.Normal,
+            modifier = Modifier.clip(RoundedCornerShape(20.dp))
+                .background(if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+        if (target) Finger(p)
+    }
+}
+
+/** Le doigt : rond plein semi-transparent qui apparaît sur la cible, appuie, puis s'efface. */
+@Composable
+private fun Finger(p: Float, modifier: Modifier = Modifier) {
+    val alpha = when {
+        p < APPEAR_AT || p >= GONE_AT -> 0f
+        p < TOUCH_AT -> (p - APPEAR_AT) / (TOUCH_AT - APPEAR_AT)
+        p < RELEASE_AT -> 1f
+        else -> 1f - (p - RELEASE_AT) / (GONE_AT - RELEASE_AT)
+    }
+    if (alpha <= 0f) return
+    val pressed = p in TOUCH_AT..RELEASE_AT
+    Box(
+        modifier.size(40.dp).scale(if (pressed) 0.8f else 1.1f)
+            .graphicsLayer { this.alpha = alpha * 0.55f }
+            .background(MaterialTheme.colorScheme.onSurface, CircleShape),
     )
 }
 
-/** Étape 1 : menu ⋮ de la fiche de l'application, puis « Autoriser les paramètres restreints ». */
-@Composable
-private fun RestrictedFrame(still: Boolean) {
-    val t = loop("restricted", still, infiniteRepeatable(tween(2_400, easing = LinearEasing)))
-    Box(Modifier.fillMaxWidth().height(126.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.labelMedium, modifier = Modifier.weight(1f))
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.MoreVert, null, tint = MaterialTheme.colorScheme.onSurface)
-                if (t < 0.3f) Touch(t / 0.3f)
-            }
-        }
-        if (t >= 0.3f) Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerHighest, shape = MaterialTheme.shapes.small,
-            shadowElevation = 4.dp, modifier = Modifier.align(Alignment.TopEnd).padding(top = 30.dp),
-        ) {
-            Text(
-                stringResource(R.string.guide_mock_restricted), style = MaterialTheme.typography.labelMedium,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            )
-        }
-    }
-}
+private const val STEPS = 4
+private const val STEP_MS = 3_500
+private const val LOOP_PAUSE_MS = 2_000L
+private val SCREEN_HEIGHT = 216.dp
+private val ROW_HEIGHT = 40.dp
 
-/** Étape 2 : Accessibilité, puis Applications installées. */
-@Composable
-private fun SettingsFrame(still: Boolean) {
-    val t = loop("settings", still, infiniteRepeatable(tween(2_400, easing = LinearEasing)))
-    val first = t < 0.5f
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SettingsRow(Icons.Filled.AccessibilityNew, stringResource(R.string.guide_mock_accessibility), active = first, touch = if (first) t / 0.5f else null)
-        SettingsRow(Icons.Filled.Apps, stringResource(R.string.guide_mock_installed), active = !first, touch = if (!first) (t - 0.5f) / 0.5f else null)
-    }
-}
+// Déroulé d'une étape (0 à 1) : pause, doigt, toucher, relâché, effacé, puis résultat jusqu'à la fin.
+private const val APPEAR_AT = 0.22f
+private const val TOUCH_AT = 0.4f
+private const val RELEASE_AT = 0.5f
+private const val GONE_AT = 0.6f
 
-@Composable
-private fun SettingsRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, active: Boolean, touch: Float?) {
-    Box(contentAlignment = Alignment.CenterStart) {
-        Row(
-            Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
-                .background(if (active) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
-                .padding(horizontal = 12.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-            Spacer(Modifier.width(10.dp))
-            Text(label, style = MaterialTheme.typography.labelLarge)
-        }
-        if (touch != null) Touch(touch, Modifier.padding(start = 140.dp))
-    }
-}
-
-/** Étape 3 : l'interrupteur du service passe à activé, puis le bouton « Autoriser » de la confirmation. */
-@Composable
-private fun SwitchFrame(still: Boolean) {
-    val t = loop("switch", still, infiniteRepeatable(tween(2_800, easing = LinearEasing)))
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(stringResource(R.string.app_name), style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-            Box(contentAlignment = Alignment.Center) {
-                Switch(checked = t > 0.35f, onCheckedChange = null)
-                if (t < 0.35f) Touch(t / 0.35f)
-            }
-        }
-        if (t > 0.6f) Box(contentAlignment = Alignment.Center) {
-            Box(
-                Modifier.clip(RoundedCornerShape(18.dp)).background(MaterialTheme.colorScheme.primary)
-                    .padding(horizontal = 24.dp, vertical = 8.dp),
-            ) { Text(stringResource(R.string.action_allow), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary) }
-            if (t < 0.85f) Touch((t - 0.6f) / 0.25f)
-        }
-    }
-}
-
-private const val STEPS = 3
-private const val STEP_MS = 4_500L
-private val CAPTIONS = listOf(R.string.guide_step_restricted, R.string.guide_step_menu, R.string.guide_step_enable)
-
-/** Animation en boucle de 0 à 1 ; valeur fixe au repos (aperçus, captures d'écran). */
-@Composable
-private fun loop(label: String, still: Boolean, spec: InfiniteRepeatableSpec<Float>): Float =
-    if (still) 0.5f else rememberInfiniteTransition(label = label).animateFloat(0f, 1f, spec, label = label).value
+/** Position figée au repos : doigt appuyé sur la cible, résultat du toucher déjà visible. */
+private const val STILL_PHASE = 0.45f

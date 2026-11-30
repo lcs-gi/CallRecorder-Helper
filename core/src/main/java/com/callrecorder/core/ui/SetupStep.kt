@@ -42,6 +42,7 @@ fun SetupStep(
     onAction: () -> Unit,
     optionalLabel: String? = null,
     extra: @Composable ColumnScope.() -> Unit = {},
+    afterAction: @Composable ColumnScope.() -> Unit = {},
 ) {
     Surface(
         shape = MaterialTheme.shapes.medium,
@@ -75,6 +76,7 @@ fun SetupStep(
                 Spacer(Modifier.height(10.dp))
                 Button(onClick = onAction) { Text(action) }
             }
+            afterAction()
         }
     }
 }

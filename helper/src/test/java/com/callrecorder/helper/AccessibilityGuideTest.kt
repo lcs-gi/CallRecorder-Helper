@@ -17,12 +17,14 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** Tutoriel d'activation du service : affiché tant que le service est inactif, premier texte visible au repos. */
+/** Tutoriel d'activation du service : affiché tant que le service est inactif, étape 1 au repos. */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, qualifiers = "en-w393dp-h1200dp")
 class AccessibilityGuideTest {
     @get:Rule val compose = createComposeRule()
-    private fun text(id: Int) = ApplicationProvider.getApplicationContext<Context>().getString(id)
+    private val context get() = ApplicationProvider.getApplicationContext<Context>()
+    private fun text(id: Int, vararg args: Any) = context.getString(id, *args)
+    private val appName get() = text(R.string.app_name)
 
     @Test
     fun visibleTantQueLeServiceEstInactif() {
@@ -31,9 +33,11 @@ class AccessibilityGuideTest {
     }
 
     @Test
-    fun premierTexteVisibleEnModeImmobile() {
+    fun etapeUnSurQuatreEtSaLegendeAuRepos() {
         compose.setContent { CallRecorderTheme { AccessibilityGuideSection(accessibilityEnabled = false, still = true) } }
-        compose.onNodeWithText(text(R.string.guide_step_restricted)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.guide_progress, 1, 4)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.guide_step_1)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.guide_mock_installed)).assertIsDisplayed()
     }
 
     @Test
@@ -47,9 +51,20 @@ class AccessibilityGuideTest {
     }
 
     @Test
-    fun toucherPasseALEtapeSuivante() {
+    fun toucherPasseALEtapeDeux() {
         compose.setContent { CallRecorderTheme { AccessibilityGuideSection(accessibilityEnabled = false, still = true) } }
-        compose.onNodeWithText(text(R.string.guide_step_restricted)).performClick()
-        compose.onNodeWithText(text(R.string.guide_step_menu)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.guide_step_1)).performClick()
+        compose.onNodeWithText(text(R.string.guide_progress, 2, 4)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.guide_step_2, appName)).assertIsDisplayed()
+    }
+
+    @Test
+    fun quatreEtapesPuisRetourALEtapeUn() {
+        compose.setContent { CallRecorderTheme { AccessibilityGuideSection(accessibilityEnabled = false, still = true) } }
+        repeat(3) { compose.onNodeWithText(text(R.string.guide_progress, it + 1, 4)).performClick() }
+        compose.onNodeWithText(text(R.string.guide_step_4)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.guide_mock_deny)).assertIsDisplayed()
+        compose.onNodeWithText(text(R.string.guide_progress, 4, 4)).performClick()
+        compose.onNodeWithText(text(R.string.guide_progress, 1, 4)).assertIsDisplayed()
     }
 }

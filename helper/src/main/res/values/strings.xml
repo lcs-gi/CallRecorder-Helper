@@ -48,10 +48,19 @@
 
     <string name="file_prefix">Call</string>
     <string name="guide_title">How to turn it on</string>
-    <string name="guide_step_restricted">If Android blocks it (once only): Settings → Apps → Pure Call Recorder Helper → ⋮ → Allow restricted settings</string>
-    <string name="guide_step_menu">Settings → Accessibility → Installed apps (Downloaded apps on some phones)</string>
-    <string name="guide_step_enable">Pure Call Recorder Helper → turn on the switch → Allow</string>
-    <string name="guide_mock_restricted">Allow restricted settings</string>
+    <string name="guide_progress">Step %1$d of %2$d</string>
+    <string name="guide_next">Next step</string>
+    <string name="guide_step_1">Tap “Installed apps” (or “Downloaded apps”)</string>
+    <string name="guide_step_2">Tap “%1$s”</string>
+    <string name="guide_step_3">Turn on the switch</string>
+    <string name="guide_step_4">Tap “Allow”</string>
     <string name="guide_mock_accessibility">Accessibility</string>
+    <string name="guide_mock_screen_reader">Screen reader</string>
+    <string name="guide_mock_visibility">Visibility enhancements</string>
     <string name="guide_mock_installed">Installed apps</string>
+    <string name="guide_mock_interaction">Interaction and dexterity</string>
+    <string name="guide_mock_other_app">Calculator</string>
+    <string name="guide_mock_use">Use %1$s</string>
+    <string name="guide_mock_dialog">Allow %1$s to have full control of your device?</string>
+    <string name="guide_mock_deny">Deny</string>
 </resources>

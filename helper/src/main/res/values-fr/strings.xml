@@ -47,10 +47,19 @@
 
     <string name="file_prefix">Appel</string>
     <string name="guide_title">Comment l’activer</string>
-    <string name="guide_step_restricted">Si Android bloque l’activation (une seule fois) : Réglages → Applications → Pure Call Recorder Helper → ⋮ → Autoriser les paramètres restreints</string>
-    <string name="guide_step_menu">Réglages → Accessibilité → Applications installées (ou téléchargées selon le téléphone)</string>
-    <string name="guide_step_enable">Pure Call Recorder Helper → activez l’interrupteur → Autoriser</string>
-    <string name="guide_mock_restricted">Autoriser les paramètres restreints</string>
+    <string name="guide_progress">Étape %1$d sur %2$d</string>
+    <string name="guide_next">Étape suivante</string>
+    <string name="guide_step_1">Touchez « Applications installées » (ou « Applications téléchargées »)</string>
+    <string name="guide_step_2">Touchez « %1$s »</string>
+    <string name="guide_step_3">Activez l’interrupteur</string>
+    <string name="guide_step_4">Touchez « Autoriser »</string>
     <string name="guide_mock_accessibility">Accessibilité</string>
+    <string name="guide_mock_screen_reader">Lecteur d’écran</string>
+    <string name="guide_mock_visibility">Améliorations de la visibilité</string>
     <string name="guide_mock_installed">Applications installées</string>
+    <string name="guide_mock_interaction">Interaction et dextérité</string>
+    <string name="guide_mock_other_app">Calculatrice</string>
+    <string name="guide_mock_use">Utiliser %1$s</string>
+    <string name="guide_mock_dialog">Autoriser %1$s à contrôler entièrement votre appareil ?</string>
+    <string name="guide_mock_deny">Refuser</string>
 </resources>
