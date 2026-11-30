@@ -156,6 +156,8 @@ private fun HelperScreen() {
                     done = status.accessibilityEnabled,
                     action = stringResource(R.string.action_open), onAction = { open(context, Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                 ) {
+                    Spacer(Modifier.height(10.dp))
+                    AccessibilityGuideSection(status.accessibilityEnabled)
                     if (Build.VERSION.SDK_INT >= 33 && !status.accessibilityEnabled) RestrictedSettingsHint(
                         stringResource(R.string.setup_restricted_title), stringResource(R.string.setup_restricted_text),
                         stringResource(R.string.setup_restricted_action),

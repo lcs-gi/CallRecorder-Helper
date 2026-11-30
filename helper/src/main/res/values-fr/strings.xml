@@ -46,4 +46,11 @@
     <string name="notif_calibration_text">Vous pouvez raccrocher. Le meilleur réglage est appliqué dans Pure Call Recorder.</string>
 
     <string name="file_prefix">Appel</string>
+    <string name="guide_title">Comment l’activer</string>
+    <string name="guide_step_restricted">Si Android bloque l’activation (une seule fois) : Réglages → Applications → Pure Call Recorder Helper → ⋮ → Autoriser les paramètres restreints</string>
+    <string name="guide_step_menu">Réglages → Accessibilité → Applications installées (ou téléchargées selon le téléphone)</string>
+    <string name="guide_step_enable">Pure Call Recorder Helper → activez l’interrupteur → Autoriser</string>
+    <string name="guide_mock_restricted">Autoriser les paramètres restreints</string>
+    <string name="guide_mock_accessibility">Accessibilité</string>
+    <string name="guide_mock_installed">Applications installées</string>
 </resources>

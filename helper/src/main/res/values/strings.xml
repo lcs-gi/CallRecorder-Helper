@@ -47,4 +47,11 @@
     <string name="notif_calibration_text">You can hang up. The best setting is applied in Pure Call Recorder.</string>
 
     <string name="file_prefix">Call</string>
+    <string name="guide_title">How to turn it on</string>
+    <string name="guide_step_restricted">If Android blocks it (once only): Settings → Apps → Pure Call Recorder Helper → ⋮ → Allow restricted settings</string>
+    <string name="guide_step_menu">Settings → Accessibility → Installed apps (Downloaded apps on some phones)</string>
+    <string name="guide_step_enable">Pure Call Recorder Helper → turn on the switch → Allow</string>
+    <string name="guide_mock_restricted">Allow restricted settings</string>
+    <string name="guide_mock_accessibility">Accessibility</string>
+    <string name="guide_mock_installed">Installed apps</string>
 </resources>
