@@ -30,7 +30,7 @@
     <string name="about_text">Cette application est nécessaire au fonctionnement de Pure Call Recorder : elle enregistre vos appels et les remet à l’application.</string>
     <string name="privacy_text">Le Helper communique uniquement avec l’application Pure Call Recorder de ce téléphone. Il n’a pas accès à Internet : vos appels ne quittent jamais votre téléphone.</string>
 
-    <string name="a11y_label">Pure Call Recorder Helper – enregistrement des appels</string>
+    <string name="a11y_label">Pure Call Recorder Helper : enregistrement des appels</string>
     <string name="a11y_summary">Enregistre vos appels automatiquement</string>
     <string name="a11y_description">Permet à Pure Call Recorder Helper d’utiliser le micro pendant les appels (obligatoire depuis Android 10). Ce service ne lit aucun contenu de l’écran.</string>
 
