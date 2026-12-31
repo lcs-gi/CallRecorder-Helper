@@ -116,17 +116,17 @@ object Finalize {
      * écrites pendant l'appel (`main.date < date <= callEnd` : conférence, appel en attente).
      * Manqués, refusés et messagerie sont exclus, les numéros masqués ignorés, les doublons dédoublonnés.
      * Sans entrée principale : liste vide. [resumedAt] : début de l'enregistrement quand le retour au repos est
-     * inconnu ; les lignes antérieures finies bien avant sont écartées.
+     * inconnu ; les autres lignes d'avant sont écartées si elles ont fini bien avant, sinon rien n'est sûr.
      */
     fun pickParticipants(
         entries: List<LogEntry>, main: LogEntry?, callEnd: Long, resumedAt: Long? = null,
     ): List<LogEntry> {
         if (main == null) return emptyList()
-        // Reprise en plein appel : une ligne commencée entre l'appel principal et la relance n'est dans
+        // Reprise en plein appel : une autre ligne commencée avant la relance, avant ou après la principale, n'est dans
         // l'enregistrement que si elle durait encore. La durée ne compte pas la sonnerie, d'où la marge : en deçà,
         // rien ne le prouve dans un sens ni dans l'autre, et le correspondant reste inconnu (tout est gardé).
         if (resumedAt != null && entries.any {
-                it.date > main.date && it.date < resumedAt && it.type !in NOT_ANSWERED &&
+                it != main && it.date < resumedAt && it.type !in NOT_ANSWERED &&
                     it.date + it.durationS * 1000 + RESUMED_MARGIN_MS > resumedAt
             }
         ) return emptyList()

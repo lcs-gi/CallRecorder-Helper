@@ -107,9 +107,25 @@ class RelanceEnPleinAppelTest {
         )
     }
 
+    /** A sortant : 30 s de tonalité hors durée, commencé avant B ; il raccroche peu après la relance. */
+    @Test fun ligneAnterieureALaPrincipaleNonProuveeCorrespondantInconnu() {
+        val dialed = Finalize.LogEntry("+33639980001", CallLog.Calls.OUTGOING_TYPE, start - 100_000, durationS = 90)
+        val taken = Finalize.LogEntry("+33639980002", incoming, start - 40_000, durationS = 70)
+        assertEquals(emptyList<String>(), read { listOf(dialed, taken) })
+        assertEquals(
+            emptyList<Finalize.LogEntry>(),
+            CallLogPoll.sureParticipants(listOf(dialed, taken), start, end, Direction.UNKNOWN, after = null),
+        )
+    }
+
     @Test fun retourAuReposConnuLAutreLigneResteAjoutee() = runBlocking {
+        // La principale est la plus proche du décroché : la ligne antérieure, datée avant lui, ne change rien ici.
         val found = CallLogPoll.participants(start, end, after = start - 2_000_000, pause = {}) {
-            listOf(Finalize.LogEntry("+33639980001", incoming, start - 100), Finalize.LogEntry("+33639980002", incoming, start + 5_000))
+            listOf(
+                Finalize.LogEntry("+33639980003", incoming, start - 1_000),
+                Finalize.LogEntry("+33639980001", incoming, start + 100),
+                Finalize.LogEntry("+33639980002", incoming, start + 5_000),
+            )
         }
         assertEquals(listOf("+33639980001", "+33639980002"), found.map { it.number })
     }
