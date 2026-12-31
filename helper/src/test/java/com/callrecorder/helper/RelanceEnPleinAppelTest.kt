@@ -84,6 +84,46 @@ class RelanceEnPleinAppelTest {
         assertEquals(emptyList<String>(), sure(Direction.OUTGOING))
     }
 
+    /** A dure depuis 60 min ; B, pris en attente, a fini avant la relance : il n'est pas dans l'enregistrement. */
+    private val long = Finalize.LogEntry("+33639980001", incoming, start - 1_800_000, durationS = 1_900)
+    private fun waiting(endedBeforeS: Long) = Finalize.LogEntry(
+        "+33639980002", incoming, start - (endedBeforeS + 600) * 1000, durationS = 600,
+    )
+
+    @Test fun appelEnAttenteFiniBienAvantLaRelanceIgnore() {
+        assertEquals(listOf("+33639980001"), read { listOf(long, waiting(endedBeforeS = 600)) })
+        assertEquals(
+            listOf("+33639980001"),
+            CallLogPoll.sureParticipants(listOf(long, waiting(600)), start, end, Direction.UNKNOWN, after = null).map { it.number },
+        )
+    }
+
+    /** La sonnerie n'est pas dans la durée : impossible de prouver que B n'était pas encore là. */
+    @Test fun appelFiniPeuAvantLaRelanceCorrespondantInconnu() {
+        assertEquals(emptyList<String>(), read { listOf(long, waiting(endedBeforeS = 5)) })
+        assertEquals(
+            emptyList<String>(),
+            CallLogPoll.sureParticipants(listOf(long, waiting(5)), start, end, Direction.INCOMING, after = null).map { it.number },
+        )
+    }
+
+    @Test fun retourAuReposConnuLAutreLigneResteAjoutee() = runBlocking {
+        val found = CallLogPoll.participants(start, end, after = start - 2_000_000, pause = {}) {
+            listOf(Finalize.LogEntry("+33639980001", incoming, start - 100), Finalize.LogEntry("+33639980002", incoming, start + 5_000))
+        }
+        assertEquals(listOf("+33639980001", "+33639980002"), found.map { it.number })
+    }
+
+    @Test fun deuxLignesEnCoursDeSensOpposesRienDeSur() {
+        val outgoing = ongoing.copy(number = "+33639980002", type = CallLog.Calls.OUTGOING_TYPE, date = start - 5_000)
+        for (direction in listOf(Direction.INCOMING, Direction.OUTGOING)) {
+            assertEquals(
+                direction.name, emptyList<Finalize.LogEntry>(),
+                CallLogPoll.sureParticipants(listOf(ongoing, outgoing), start, end, direction, after = null),
+            )
+        }
+    }
+
     @Test fun finDAppelRetrouveSensEtNumero() {
         FakeCallLog.install(arrayOf("+33639980001", incoming, start - 20_000, 45L))
         val received = mutableListOf<Recording>()

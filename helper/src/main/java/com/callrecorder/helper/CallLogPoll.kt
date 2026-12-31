@@ -18,9 +18,14 @@ object CallLogPoll {
     ): List<Finalize.LogEntry> {
         // Sans retour au repos connu, la ligne est prouvée par son chevauchement : le sens n'est pas nécessaire.
         if (direction == Direction.UNKNOWN && after != null) return emptyList()
-        val main = Finalize.candidates(entries, callStart, after, callEnd)
-            .singleOrNull { direction == Direction.UNKNOWN || Finalize.direction(it.type) == direction } ?: return emptyList()
-        return Finalize.pickParticipants(entries, main, callEnd)
+        val found = Finalize.candidates(entries, callStart, after, callEnd)
+        // Retour au repos inconnu : une seule ligne en cours, tous sens confondus, avant de regarder le sens.
+        val main = if (after == null) {
+            found.singleOrNull()?.takeIf { direction == Direction.UNKNOWN || Finalize.direction(it.type) == direction }
+        } else {
+            found.singleOrNull { Finalize.direction(it.type) == direction }
+        } ?: return emptyList()
+        return Finalize.pickParticipants(entries, main, callEnd, resumedAt = callStart.takeIf { after == null })
     }
 
     /**
@@ -49,6 +54,6 @@ object CallLogPoll {
         if (laterMain != null) { entries = later; main = laterMain }
         // Retour au repos inconnu : une seconde ligne en cours apparue entre-temps enlève toute certitude.
         else if (after == null) return emptyList()
-        return Finalize.pickParticipants(entries, main, callEnd)
+        return Finalize.pickParticipants(entries, main, callEnd, resumedAt = callStart.takeIf { after == null })
     }
 }

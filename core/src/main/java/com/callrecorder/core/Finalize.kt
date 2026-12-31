@@ -69,6 +69,8 @@ object Finalize {
     const val LOG_BEFORE_MS = 120_000L
     /** Retour au repos inconnu : l'appel en cours a pu commencer bien avant l'enregistrement. */
     const val LOG_RESUMED_MS = 24 * 3600_000L
+    /** Sonnerie la plus longue admise pour dire qu'une ligne était finie avant la relance. */
+    const val RESUMED_MARGIN_MS = 120_000L
 
     /** Et au plus tard un peu après (horloges et délais d'écriture du téléphone). */
     const val LOG_AFTER_MS = 15_000L
@@ -113,12 +115,26 @@ object Finalize {
      * Participants de l'appel : l'entrée principale d'abord, puis les lignes entrantes ou sortantes
      * écrites pendant l'appel (`main.date < date <= callEnd` : conférence, appel en attente).
      * Manqués, refusés et messagerie sont exclus, les numéros masqués ignorés, les doublons dédoublonnés.
-     * Sans entrée principale : liste vide.
+     * Sans entrée principale : liste vide. [resumedAt] : début de l'enregistrement quand le retour au repos est
+     * inconnu ; les lignes antérieures finies bien avant sont écartées.
      */
-    fun pickParticipants(entries: List<LogEntry>, main: LogEntry?, callEnd: Long): List<LogEntry> {
+    fun pickParticipants(
+        entries: List<LogEntry>, main: LogEntry?, callEnd: Long, resumedAt: Long? = null,
+    ): List<LogEntry> {
         if (main == null) return emptyList()
+        // Reprise en plein appel : une ligne commencée entre l'appel principal et la relance n'est dans
+        // l'enregistrement que si elle durait encore. La durée ne compte pas la sonnerie, d'où la marge : en deçà,
+        // rien ne le prouve dans un sens ni dans l'autre, et le correspondant reste inconnu (tout est gardé).
+        if (resumedAt != null && entries.any {
+                it.date > main.date && it.date < resumedAt && it.type !in NOT_ANSWERED &&
+                    it.date + it.durationS * 1000 + RESUMED_MARGIN_MS > resumedAt
+            }
+        ) return emptyList()
         val others = entries
-            .filter { direction(it.type) != null && it.date > main.date && it.date <= callEnd }
+            .filter {
+                direction(it.type) != null && it.date > main.date && it.date <= callEnd &&
+                    (resumedAt == null || it.date >= resumedAt)
+            }
             .sortedBy { it.date }
         val result = mutableListOf(main)
         for (e in others) {

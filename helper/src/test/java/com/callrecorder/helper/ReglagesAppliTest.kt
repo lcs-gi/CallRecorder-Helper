@@ -98,6 +98,16 @@ class ReglagesAppliTest {
         assertEquals(0, AppLink.pendingCount(context))
     }
 
+    @Test fun leJournalDitQuandLaRegleNeVientQueDeLaRelecture() {
+        FakeAppSettings.install(never)
+        finish(never)
+        assertFalse(journal(), "différents de ceux du décroché" in journal())
+
+        finish(AppSettings())
+        assertTrue(journal(), "différents de ceux du décroché" in journal())
+        assertFalse(journal(), "639980001" in journal() || "Essai" in journal())
+    }
+
     @Test fun relectureImpossibleLesDerniersReglagesConnusSAppliquent() {
         FakeAppSettings.install(never)
         AppLink.settings(context)

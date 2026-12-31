@@ -212,6 +212,10 @@ object CallSession {
             AppLink.liveStop(app)
             // Relus avant de juger : la lecture du décroché a pu échouer, ou une règle changer pendant l'appel.
             rules = AppLink.freshSettings(app) ?: AppLink.knownSettings(app) ?: s
+            // Sans numéro ni nom : dit si la décision repose sur des réglages que le décroché n'avait pas.
+            if (rules.rules != s.rules || rules.filter != s.filter) {
+                CallJournal.log(app, "Réglages différents de ceux du décroché")
+            }
             val found = resolve(call.startedAt, endedAt).also { participants = it }
             val info = found.firstOrNull()
             note(keep = null)
