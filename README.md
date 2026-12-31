@@ -51,7 +51,7 @@ haut-parleur automatique, ou monter le volume et essayer les sources « Micro br
 | `helper/…/CallSession.kt`, `AudioRecorder.kt` | Enregistrement AAC (.m4a), source audio de secours si refusée |
 | `helper/…/CallAudio.kt` | Haut-parleur et volume pendant l'appel (options), rétablis au raccroché |
 | `helper/…/CallInfoResolver.kt` | Numéro lu dans le journal d'appels après l'appel, nom dans les contacts |
-| `helper/…/AppLink.kt` | File d'attente et remise à l'application ; rien n'est perdu si elle est absente |
+| `helper/…/AppLink.kt` | File d’attente et remise à l’application ; rien n’est perdu si elle est absente ou si le disque est plein |
 | `core/…/Contract.kt` | Échanges avec l'application (ContentProvider local) |
 
 ## Compilation
