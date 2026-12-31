@@ -3,16 +3,23 @@ package com.callrecorder.helper
 import androidx.core.content.edit
 import android.content.ContentValues
 import android.content.Context
+import android.media.MediaMetadataRetriever
 import android.os.Bundle
 import android.util.Log
 import com.callrecorder.core.AppSettings
 import com.callrecorder.core.CalibrationResult
 import com.callrecorder.core.Contract
+import com.callrecorder.core.Direction
+import com.callrecorder.core.Format
 import com.callrecorder.core.LiveCall
 import com.callrecorder.core.Recording
 import com.callrecorder.core.Signatures
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.io.OutputStream
+import java.util.UUID
 
 /**
  * Liaison avec l'application CallRecorder (voir [Contract]).
@@ -20,10 +27,24 @@ import java.io.File
  * Chaque enregistrement est d'abord rangé dans la file d'attente du Helper ([pendingDir]),
  * puis remis à l'application. Si elle est absente ou injoignable, il attend la prochaine occasion
  * (appel suivant, ouverture du Helper) : rien n'est perdu.
+ *
+ * Fiche d'un enregistrement, pour repartir après un disque plein ou un arrêt à n'importe quelle étape :
+ * 1. `<id>.json.tmp`, fiche complète et nom de l'audio d'origine (`.part`) ;
+ * 2. `<id>.wave` ;
+ * 3. audio renommé en `<id>.m4a` ;
+ * 4. `<id>.json.tmp` renommé en `<id>.json`.
+ * Remise : envoi, insertion, puis effacement de l'audio, de la forme d'onde et de la fiche, dans cet ordre.
+ * [repair] termine ce qui est resté à mi-chemin, avant chaque remise.
  */
 object AppLink {
     private const val TAG = "AppLink"
     private const val PREFS = "link"
+    private const val AUDIO_SUFFIX = ".m4a"
+    private const val DRAFT_SUFFIX = ".tmp"
+    private const val PART_SUFFIX = ".part"
+    /** Champ de la fiche en cours : nom de l'audio avant son renommage. Ignoré à la lecture. */
+    private const val PART_KEY = "part"
+    private val PART_NAME = Regex("recording_(\\d+)\\.m4a\\.part")
 
     fun isInstalled(context: Context): Boolean =
         runCatching { context.packageManager.getPackageInfo(Contract.APP_PACKAGE, 0); true }.getOrDefault(false)
@@ -79,66 +100,211 @@ object AppLink {
             .onFailure { Log.w(TAG, "$method refusé", it) }
     }
 
+    /** Accès à l'application, remplacés dans les tests. */
+    internal class Port(
+        val trusted: (Context) -> Boolean,
+        val send: (Context, File, String) -> Unit,
+        val insert: (Context, String) -> Unit,
+    )
+
+    private val realPort = Port(::isTrusted, ::sendFile, ::insertRecording)
+    internal var port = realPort
+    internal var openOutput: (File) -> OutputStream = ::FileOutputStream
+    /** Appelé après chaque étape : les tests y simulent un arrêt du processus. */
+    internal var checkpoint: (String) -> Unit = {}
+    internal var readDurationMs: (File) -> Long? = ::mediaDuration
+
+    /** Fiches qui n'ont pas pu être écrites (disque plein) : gardées tant que le processus vit. */
+    private val unwritten = mutableMapOf<String, Recording>()
+
+    /** Oublie tout ce que le processus garde en mémoire et remet les accès réels (tests). */
+    internal fun restart() {
+        unwritten.clear()
+        port = realPort
+        openOutput = ::FileOutputStream
+        checkpoint = {}
+        readDurationMs = ::mediaDuration
+    }
+
     fun pendingDir(context: Context) = File(context.filesDir, "pending").apply { mkdirs() }
 
     /**
-     * Range un enregistrement terminé dans la file d'attente. Le JSON est écrit en dernier :
-     * sa présence signifie que l'audio et la forme d'onde sont complets.
+     * Range un enregistrement terminé dans la file d'attente (voir l'ordre des écritures plus haut).
+     * Ne lève pas d'erreur d'écriture : l'audio est gardé et la fiche sera écrite à la prochaine remise.
      */
-    fun enqueue(context: Context, rec: Recording, audio: File, wave: ByteArray) {
+    @Synchronized
+    fun enqueue(context: Context, rec: Recording, audio: File, wave: ByteArray?) {
         val dir = pendingDir(context)
-        val dest = File(dir, Contract.audioName(rec.id))
-        if (!audio.renameTo(dest)) { audio.copyTo(dest, overwrite = true); audio.delete() }
-        runCatching { File(dir, Contract.waveName(rec.id)).writeBytes(wave) }
-        File(dir, "${rec.id}.json").writeText(rec.toJson().toString())
+        unwritten[rec.id] = rec
+        try {
+            val draft = draftFile(dir, rec.id)
+            val drafted = write(draft, rec.toJson().put(PART_KEY, audio.name).toString().toByteArray())
+            checkpoint("draft")
+            if (wave != null) write(File(dir, Contract.waveName(rec.id)), wave)
+            checkpoint("wave")
+            if (!audio.renameTo(File(dir, Contract.audioName(rec.id)))) throw IOException("Audio non renommé")
+            checkpoint("audio")
+            if (drafted && draft.renameTo(cardFile(dir, rec.id))) unwritten.remove(rec.id)
+            checkpoint("card")
+        } catch (e: IOException) {
+            Log.w(TAG, "Mise en file incomplète, reprise à la prochaine remise", e)
+        }
     }
 
-    fun pendingCount(context: Context): Int =
-        pendingDir(context).listFiles { f -> f.name.endsWith(".json") }?.size ?: 0
+    /** Écrit [bytes] jusqu'au disque. En cas d'échec, ne laisse pas de fichier tronqué et renvoie false. */
+    private fun write(file: File, bytes: ByteArray): Boolean = try {
+        openOutput(file).use {
+            it.write(bytes)
+            it.flush()
+            (it as? FileOutputStream)?.fd?.sync()
+        }
+        true
+    } catch (e: IOException) {
+        Log.w(TAG, "Écriture impossible : ${file.name}", e)
+        file.delete()
+        false
+    }
+
+    private fun cardFile(dir: File, id: String) = File(dir, "$id.json")
+
+    private fun draftFile(dir: File, id: String) = File(dir, "$id.json$DRAFT_SUFFIX")
+
+    private fun parse(file: File): JSONObject? = runCatching { JSONObject(file.readText()) }.getOrNull()
+
+    /** Fiche lisible dont l'identifiant est [id] ; null sinon (absente, tronquée, étrangère). */
+    private fun read(json: JSONObject?, id: String): Recording? =
+        json?.let { runCatching { Recording.fromJson(it) }.getOrNull() }?.takeIf { it.id == id && Contract.isSafeId(id) }
+
+    private fun files(dir: File, suffix: String): List<File> =
+        dir.listFiles { f -> f.name.endsWith(suffix) }?.toList().orEmpty()
+
+    /** Audios qui attendent d'être remis (un fichier vide ne contient rien à remettre). */
+    private fun waiting(dir: File) = files(dir, AUDIO_SUFFIX).filter { it.length() > 0 }
+
+    fun pendingCount(context: Context): Int = waiting(pendingDir(context)).size
+
+    /** Termine les mises en file interrompues. N'efface jamais un audio. */
+    private fun repair(context: Context, dir: File) {
+        // Fiches en cours : validées si leur audio est là (ou encore sous son nom `.part`).
+        for (draft in files(dir, DRAFT_SUFFIX)) {
+            val id = draft.name.removeSuffix(".json$DRAFT_SUFFIX")
+            val json = parse(draft)
+            if (read(json, id) == null) {
+                draft.delete()
+                continue
+            }
+            val audio = File(dir, Contract.audioName(id))
+            if (!audio.exists()) {
+                val part = File(dir, File(json!!.optString(PART_KEY)).name)
+                if (!part.name.endsWith(PART_SUFFIX) || !part.isFile) {
+                    draft.delete()
+                    continue
+                }
+                if (!part.renameTo(audio)) continue
+            }
+            if (draft.renameTo(cardFile(dir, id))) unwritten.remove(id)
+        }
+        // Audios sans fiche lisible.
+        for (audio in waiting(dir)) {
+            val id = audio.name.removeSuffix(AUDIO_SUFFIX)
+            if (!Contract.isSafeId(id) || read(parse(cardFile(dir, id)), id) != null) continue
+            val rec = unwritten[id] ?: (readDurationMs(audio) ?: 0).let { duration ->
+                // La date du fichier est celle de la fin de l'enregistrement.
+                recovered(context, id, audio.lastModified() - duration, duration, audio.length())
+            }
+            val draft = draftFile(dir, id)
+            if (write(draft, rec.toJson().toString().toByteArray()) && draft.renameTo(cardFile(dir, id))) unwritten.remove(id)
+        }
+        // Fiches et formes d'onde d'un audio déjà remis.
+        for (file in files(dir, ".json") + files(dir, ".wave")) {
+            val id = file.nameWithoutExtension
+            if (!File(dir, Contract.audioName(id)).exists() && !draftFile(dir, id).exists()) file.delete()
+        }
+    }
+
+    /** Fiche reconstruite avec ce qui est sûr : ni numéro ni sens d'appel. */
+    private fun recovered(context: Context, id: String, startedAt: Long, durationMs: Long, size: Long) = Recording(
+        id = id,
+        fileName = Format.fileName(context.getString(R.string.file_prefix), startedAt, null),
+        startedAt = startedAt,
+        durationMs = durationMs,
+        direction = Direction.UNKNOWN,
+        // Sans nom ni numéro, l'application afficherait « Numéro masqué ».
+        contactName = context.getString(R.string.recovered_call),
+        sizeBytes = size,
+    )
+
+    private fun mediaDuration(file: File): Long? = runCatching {
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(file.absolutePath)
+            retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLong()
+        } finally {
+            retriever.release()
+        }
+    }.getOrNull()
 
     /** Remet à l'application tout ce qui attend. Renvoie le nombre d'enregistrements remis. */
     @Synchronized
     fun deliver(context: Context): Int {
-        if (!isTrusted(context)) return 0
         val dir = pendingDir(context)
-        val queue = dir.listFiles { f -> f.name.endsWith(".json") }?.sortedBy { it.lastModified() } ?: return 0
+        repair(context, dir)
+        if (!port.trusted(context)) return 0
         var delivered = 0
-        for (json in queue) {
-            val rec = runCatching { Recording.fromJson(JSONObject(json.readText())) }.getOrNull()
-            val audio = rec?.let { File(dir, Contract.audioName(it.id)) }
-            if (rec == null || audio == null || !audio.exists() || !Contract.isSafeId(rec.id)) {
-                Log.w(TAG, "Entrée abîmée ignorée : ${json.name}")
-                json.delete()
-                continue
-            }
+        for (json in files(dir, ".json").sortedBy { it.lastModified() }) {
+            val rec = read(parse(json), json.nameWithoutExtension) ?: continue
+            val audio = File(dir, Contract.audioName(rec.id))
+            if (audio.length() == 0L) continue
             val wave = File(dir, Contract.waveName(rec.id))
             try {
-                send(context, audio, Contract.audioName(rec.id))
-                if (wave.exists()) send(context, wave, Contract.waveName(rec.id))
-                context.contentResolver.insert(
-                    Contract.RECORDINGS,
-                    ContentValues().apply { put(Contract.COLUMN_JSON, rec.toJson().toString()) },
-                ) ?: error("refusé par l'application")
+                port.send(context, audio, Contract.audioName(rec.id))
+                if (wave.exists()) port.send(context, wave, Contract.waveName(rec.id))
+                checkpoint("sent")
+                port.insert(context, rec.toJson().toString())
+                checkpoint("inserted")
             } catch (e: Exception) {
                 Log.w(TAG, "Remise impossible, nouvel essai plus tard", e)
                 break
             }
             audio.delete()
+            checkpoint("audio-deleted")
             wave.delete()
+            checkpoint("wave-deleted")
             json.delete()
             delivered++
         }
         return delivered
     }
 
-    private fun send(context: Context, file: File, name: String) {
+    private fun insertRecording(context: Context, json: String) {
+        context.contentResolver.insert(Contract.RECORDINGS, ContentValues().apply { put(Contract.COLUMN_JSON, json) })
+            ?: error("refusé par l'application")
+    }
+
+    private fun sendFile(context: Context, file: File, name: String) {
         val out = context.contentResolver.openOutputStream(Contract.incoming(name), "wt") ?: error("fichier refusé")
         out.use { o -> file.inputStream().use { it.copyTo(o) } }
     }
 
-    /** Enregistrements interrompus (téléphone éteint pendant un appel…). */
+    /**
+     * Restes de plus de 6 h d'un enregistrement interrompu : un `.part` lisible (arrêt entre le raccroché et la
+     * mise en file) rejoint la file ; illisible (processus tué pendant l'appel), il est effacé.
+     */
+    @Synchronized
     fun cleanup(context: Context) {
+        val dir = pendingDir(context)
+        repair(context, dir)
         val limit = System.currentTimeMillis() - 6 * 3600_000L
-        pendingDir(context).listFiles { f -> f.name.endsWith(".part") && f.lastModified() < limit }?.forEach { it.delete() }
+        for (part in files(dir, PART_SUFFIX).filter { it.lastModified() < limit }) {
+            val duration = readDurationMs(part)
+            if (duration == null || duration <= 0) {
+                part.delete()
+                continue
+            }
+            val startedAt = PART_NAME.matchEntire(part.name)?.groupValues?.get(1)?.toLongOrNull()
+                ?: (part.lastModified() - duration)
+            val id = UUID.randomUUID().toString()
+            enqueue(context, recovered(context, id, startedAt, duration, part.length()), part, null)
+        }
     }
 }

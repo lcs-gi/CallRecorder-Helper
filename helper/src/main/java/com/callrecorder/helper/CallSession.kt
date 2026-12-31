@@ -168,7 +168,13 @@ object CallSession {
         scope.launch {
             val (wave, silent) = withContext(recorderThread) { r.stop() }
             val source = r.usedSource
-            withContext(Dispatchers.IO) { finish(app, call, file, wave, silent, source, endedAt, s) }
+            withContext(Dispatchers.IO) {
+                // Une erreur ici arrêterait le Helper, donc l'enregistrement de l'appel suivant.
+                runCatching { finish(app, call, file, wave, silent, source, endedAt, s) }.onFailure {
+                    Log.e(TAG, "Fin d'appel en échec", it)
+                    CallJournal.log(app, "Fin d'appel en échec (${it.javaClass.simpleName})")
+                }
+            }
         }
     }
 

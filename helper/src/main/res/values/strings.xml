@@ -47,6 +47,8 @@
     <string name="notif_calibration_text">You can hang up. The best setting is applied in Pure Call Recorder.</string>
 
     <string name="file_prefix">Call</string>
+    <!-- Titre d'un appel retrouvé sans sa fiche. -->
+    <string name="recovered_call">Recovered call</string>
     <string name="guide_title">How to turn it on</string>
     <string name="guide_progress">Step %1$d of %2$d</string>
     <string name="guide_next">Next step</string>

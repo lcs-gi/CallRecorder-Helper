@@ -46,6 +46,8 @@
     <string name="notif_calibration_text">Vous pouvez raccrocher. Le meilleur réglage est appliqué dans Pure Call Recorder.</string>
 
     <string name="file_prefix">Appel</string>
+    <!-- Titre d'un appel retrouvé sans sa fiche. -->
+    <string name="recovered_call">Appel récupéré</string>
     <string name="guide_title">Comment l’activer</string>
     <string name="guide_progress">Étape %1$d sur %2$d</string>
     <string name="guide_next">Étape suivante</string>
