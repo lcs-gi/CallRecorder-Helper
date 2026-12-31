@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.PowerManager
 import android.util.Log
 import com.callrecorder.core.AppSettings
+import com.callrecorder.core.CallInfo
 import com.callrecorder.core.Calibration
 import com.callrecorder.core.AudioSourceOption
 import com.callrecorder.core.Direction
@@ -169,48 +170,72 @@ object CallSession {
             val (wave, silent) = withContext(recorderThread) { r.stop() }
             val source = r.usedSource
             withContext(Dispatchers.IO) {
-                // Une erreur ici arrêterait le Helper, donc l'enregistrement de l'appel suivant.
-                runCatching { finish(app, call, file, wave, silent, source, endedAt, s) }.onFailure {
-                    Log.e(TAG, "Fin d'appel en échec", it)
-                    CallJournal.log(app, "Fin d'appel en échec (${it.javaClass.simpleName})")
-                }
+                finish(app, call, file, wave, silent, source, endedAt, s)
             }
         }
     }
 
-    private suspend fun finish(
+    internal suspend fun finish(
         app: Context, call: LiveCall, file: File, wave: ByteArray, silent: Boolean,
         source: AudioSourceOption?, endedAt: Long, s: AppSettings,
+        resolve: suspend (Long, Long) -> List<CallInfo> = CallInfoResolver(app)::resolve,
     ) {
-        AppLink.liveStop(app)
-        val participants = CallInfoResolver(app).resolve(call.startedAt, endedAt)
-        val info = participants.first()
         val durationMs = endedAt - call.startedAt
-        val verdict = CallEnd.judge(s, file.length(), durationMs, participants)
-        CallJournal.log(app, verdict.journal)
-        if (!verdict.keep) {
-            file.delete()
-            return
-        }
         val id = UUID.randomUUID().toString()
-        val rec = Recording(
+        var participants: List<CallInfo>? = null
+        fun record(info: CallInfo?) = Recording(
             id = id,
             // Nom proposé ; l'application le rend unique dans son dossier.
-            fileName = Format.fileName(app.getString(R.string.file_prefix), call.startedAt, info.contactName ?: info.number),
+            fileName = Format.fileName(app.getString(R.string.file_prefix), call.startedAt, info?.contactName ?: info?.number),
             startedAt = call.startedAt,
             durationMs = durationMs,
-            direction = info.direction ?: call.direction,
-            number = info.number,
-            contactName = info.contactName,
+            direction = info?.direction ?: call.direction,
+            number = info?.number,
+            // Correspondant jamais lu : ce n'est pas un numéro masqué.
+            contactName = if (info == null) app.getString(R.string.recovered_call) else info.contactName,
             sizeBytes = file.length(),
             silent = silent,
             audioSource = source ?: s.source,
         )
-        AppLink.enqueue(app, rec, file, wave)
+        try {
+            AppLink.liveStop(app)
+            val found = resolve(call.startedAt, endedAt).also { participants = it }
+            val info = found.first()
+            val verdict = CallEnd.judge(s, file.length(), durationMs, found)
+            CallJournal.log(app, verdict.journal)
+            if (!verdict.keep) {
+                file.delete()
+                return
+            }
+            AppLink.enqueue(app, record(info), file, wave)
+            deliverAndNotify(app)
+        } catch (e: Throwable) {
+            // Une erreur qui remonterait arrêterait le Helper, donc l'enregistrement de l'appel suivant.
+            Log.e(TAG, "Fin d'appel en échec", e)
+            CallJournal.log(app, "Fin d'appel en échec (${e.javaClass.simpleName})")
+            runCatching {
+                // Déjà en file, ou jeté.
+                if (file.length() == 0L) return
+                val found = participants
+                if (found != null) {
+                    if (!CallEnd.judge(s, file.length(), durationMs, found).keep) {
+                        file.delete()
+                        return
+                    }
+                } else if (durationMs < Finalize.MIN_DURATION_MS || !CallEnd.keepsEveryCall(s)) {
+                    return
+                }
+                AppLink.enqueue(app, record(found?.firstOrNull()), file, wave)
+                deliverAndNotify(app)
+            }.onFailure { Log.e(TAG, "Mise en file de secours impossible", it) }
+        }
+    }
+
+    private fun deliverAndNotify(app: Context) {
         AppLink.deliver(app)
-        // Application absente ou injoignable : l'enregistrement attend dans le Helper.
+        // Application absente ou injoignable, ou disque plein : l'enregistrement attend dans le Helper.
         val pending = AppLink.pendingCount(app)
         CallJournal.log(app, if (pending > 0) "Remise à l'application en attente ($pending)" else "Remis à l'application")
-        if (pending > 0) Notifications.showPending(app)
+        if (pending > 0) Notifications.showPending(app, AppLink.lacksSpace)
     }
 }

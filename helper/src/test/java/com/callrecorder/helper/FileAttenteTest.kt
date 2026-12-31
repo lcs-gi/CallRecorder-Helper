@@ -8,6 +8,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -36,9 +37,13 @@ class FileAttenteTest {
         val audios = mutableMapOf<String, ByteArray>()
         var inserts = 0
         var refuse = false
+        var sendFailure: IOException? = null
         val port = AppLink.Port(
             trusted = { true },
-            send = { _, file, name -> files[name] = file.readBytes() },
+            send = { _, file, name ->
+                sendFailure?.let { throw it }
+                files[name] = file.readBytes()
+            },
             insert = { _, json ->
                 if (refuse) error("refusé")
                 val rec = Recording.fromJson(JSONObject(json))
@@ -83,7 +88,7 @@ class FileAttenteTest {
             object : OutputStream() {
                 override fun write(b: Int) {
                     real.write(b)
-                    throw IOException("ENOSPC")
+                    throw IOException("write failed: ENOSPC (No space left on device)")
                 }
 
                 override fun close() = real.close()
@@ -229,6 +234,48 @@ class FileAttenteTest {
         assertEquals(0, app.library.getValue("a").durationMs)
     }
 
+    @Test fun ficheEtRenommageEnEchecEnsemble() {
+        diskFull()
+        val audio = part()
+        // Un dossier au nom de l'audio fait échouer le renommage.
+        val block = File(dir, "a.m4a").apply { mkdirs(); resolve("x").writeText("") }
+        AppLink.enqueue(context, rec("a"), audio, null)
+        assertTrue(audio.exists())
+        assertEquals("il attend toujours", 1, AppLink.pendingCount(context))
+
+        block.deleteRecursively()
+        diskFreed()
+        age()
+        AppLink.cleanup(context)
+        AppLink.deliver(context)
+
+        assertEquals(setOf("a"), app.library.keys)
+        assertEquals("0199000001", app.library.getValue("a").number)
+        assertEmptyQueue()
+    }
+
+    @Test fun manqueDePlaceConnuSeulementSurEnospc() {
+        diskFull()
+        enqueue("a")
+        assertTrue(AppLink.lacksSpace)
+
+        diskFreed()
+        app.refuse = true
+        AppLink.deliver(context)
+        assertFalse("la fiche s'écrit : la place n'est plus en cause", AppLink.lacksSpace)
+
+        app.refuse = false
+        app.sendFailure = IOException("write failed: ENOSPC (No space left on device)")
+        AppLink.deliver(context)
+        assertTrue(AppLink.lacksSpace)
+
+        app.sendFailure = IOException("Broken pipe")
+        AppLink.restart()
+        AppLink.port = app.port
+        AppLink.deliver(context)
+        assertFalse(AppLink.lacksSpace)
+    }
+
     @Test fun resteLisibleRecupereAvecSonHeureDeDebut() {
         part(1_700_000_000_000, "audio entier")
         part(1_700_000_100_000, "coupé")
@@ -238,6 +285,6 @@ class FileAttenteTest {
         AppLink.deliver(context)
 
         assertEquals(1_700_000_000_000, app.library.values.single().startedAt)
-        assertEmptyQueue()
+        assertEquals("illisible encore gardé", listOf("recording_1700000100000.m4a.part"), dir.list()!!.toList())
     }
 }

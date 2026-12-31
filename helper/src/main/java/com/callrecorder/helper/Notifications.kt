@@ -72,12 +72,13 @@ object Notifications {
             .setContentIntent(openHelper(context)),
     )
 
-    fun showPending(context: Context) = post(
+    /** [lacksSpace] : la remise attend faute de place, et non l'application. */
+    fun showPending(context: Context, lacksSpace: Boolean) = post(
         context, ID_PENDING,
         NotificationCompat.Builder(context, CHANNEL_STATUS)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(context.getString(R.string.notif_pending))
-            .setContentText(context.getString(R.string.notif_pending_text))
+            .setContentText(context.getString(if (lacksSpace) R.string.notif_pending_space_text else R.string.notif_pending_text))
             .setAutoCancel(true)
             .setContentIntent(openHelper(context)),
     )

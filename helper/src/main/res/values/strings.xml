@@ -43,6 +43,7 @@
     <string name="notif_error_text">The microphone is unavailable. Check the setup.</string>
     <string name="notif_pending">Call recorded</string>
     <string name="notif_pending_text">Install or open the Pure Call Recorder app to listen to it.</string>
+    <string name="notif_pending_space_text">Free up space, then open the Helper.</string>
     <string name="notif_calibration">Sound test finished</string>
     <string name="notif_calibration_text">You can hang up. The best setting is applied in Pure Call Recorder.</string>
 

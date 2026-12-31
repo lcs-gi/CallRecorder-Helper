@@ -13,7 +13,7 @@ import java.io.File
 
 /**
  * Helper tué pendant un appel : il reste un `.part` (MP4 sans index, illisible). Au redémarrage il n'est ni remis
- * ni compté comme en attente, il est effacé après 6 h, et ce qui attendait à côté n'est pas touché.
+ * ni compté comme en attente, il est effacé après 7 jours (6 h s'il est vide), et ce qui attendait à côté n'est pas touché.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = Application::class, sdk = [34])
@@ -26,14 +26,19 @@ class PartEssaiTest {
     }
 
     @Test fun resteDUnHelperTue() {
-        val old = file("recording_1.m4a.part", 7)
+        // Illisible : peut n'être qu'une panne passagère du service média, gardé 7 jours.
+        val old = file("recording_1.m4a.part", 7 * 24 + 1)
+        val unreadable = file("recording_3.m4a.part", 7)
+        val empty = file("recording_4.m4a.part", 7).apply { writeText(""); setLastModified(System.currentTimeMillis() - 7 * 3_600_000) }
         val recent = file("recording_2.m4a.part", 1) // peut être l'appel en cours : gardé
         val waiting = listOf("abc.m4a", "abc.wave", "abc.json").map { file(it, 48) }
 
         assertEquals(1, AppLink.pendingCount(context))
         AppLink.cleanup(context)
 
-        assertFalse("reste de plus de 6 h effacé", old.exists())
+        assertFalse("illisible de plus de 7 jours effacé", old.exists())
+        assertTrue("illisible plus récent gardé", unreadable.exists())
+        assertFalse("vide de plus de 6 h effacé", empty.exists())
         assertTrue("reste récent gardé", recent.exists())
         waiting.forEach { assertTrue("${it.name} attend toujours", it.exists()) }
         assertEquals(1, AppLink.pendingCount(context))

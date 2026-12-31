@@ -20,6 +20,7 @@ import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Liaison avec l'application CallRecorder (voir [Contract]).
@@ -42,6 +43,8 @@ object AppLink {
     private const val AUDIO_SUFFIX = ".m4a"
     private const val DRAFT_SUFFIX = ".tmp"
     private const val PART_SUFFIX = ".part"
+    private const val RECOVER_AFTER_MS = 6 * 3600_000L
+    private const val UNREADABLE_KEPT_MS = 7 * 24 * 3600_000L
     /** Champ de la fiche en cours : nom de l'audio avant son renommage. Ignoré à la lecture. */
     private const val PART_KEY = "part"
     private val PART_NAME = Regex("recording_(\\d+)\\.m4a\\.part")
@@ -114,12 +117,23 @@ object AppLink {
     internal var checkpoint: (String) -> Unit = {}
     internal var readDurationMs: (File) -> Long? = ::mediaDuration
 
+    private class Unwritten(val rec: Recording, val part: String)
+
     /** Fiches qui n'ont pas pu être écrites (disque plein) : gardées tant que le processus vit. */
-    private val unwritten = mutableMapOf<String, Recording>()
+    private val unwritten = ConcurrentHashMap<String, Unwritten>()
+
+    /** La dernière écriture a échoué faute de place (sûr : le système l'a dit). */
+    @Volatile var lacksSpace = false
+        private set
+
+    private fun noteSpace(failure: IOException?) {
+        lacksSpace = generateSequence<Throwable>(failure) { it.cause }.any { it.message?.contains("ENOSPC") == true }
+    }
 
     /** Oublie tout ce que le processus garde en mémoire et remet les accès réels (tests). */
     internal fun restart() {
         unwritten.clear()
+        lacksSpace = false
         port = realPort
         openOutput = ::FileOutputStream
         checkpoint = {}
@@ -135,7 +149,7 @@ object AppLink {
     @Synchronized
     fun enqueue(context: Context, rec: Recording, audio: File, wave: ByteArray?) {
         val dir = pendingDir(context)
-        unwritten[rec.id] = rec
+        unwritten[rec.id] = Unwritten(rec, audio.name)
         try {
             val draft = draftFile(dir, rec.id)
             val drafted = write(draft, rec.toJson().put(PART_KEY, audio.name).toString().toByteArray())
@@ -158,8 +172,10 @@ object AppLink {
             it.flush()
             (it as? FileOutputStream)?.fd?.sync()
         }
+        noteSpace(null)
         true
     } catch (e: IOException) {
+        noteSpace(e)
         Log.w(TAG, "Écriture impossible : ${file.name}", e)
         file.delete()
         false
@@ -181,7 +197,14 @@ object AppLink {
     /** Audios qui attendent d'être remis (un fichier vide ne contient rien à remettre). */
     private fun waiting(dir: File) = files(dir, AUDIO_SUFFIX).filter { it.length() > 0 }
 
-    fun pendingCount(context: Context): Int = waiting(pendingDir(context)).size
+    fun pendingCount(context: Context): Int {
+        val dir = pendingDir(context)
+        // Fiche et renommage en échec : l'enregistrement attend encore sous son nom `.part`.
+        val stuck = unwritten.count { (id, u) ->
+            File(dir, u.part).length() > 0 && !File(dir, Contract.audioName(id)).exists()
+        }
+        return waiting(dir).size + stuck
+    }
 
     /** Termine les mises en file interrompues. N'efface jamais un audio. */
     private fun repair(context: Context, dir: File) {
@@ -204,11 +227,18 @@ object AppLink {
             }
             if (draft.renameTo(cardFile(dir, id))) unwritten.remove(id)
         }
+        // Fiche et renommage en échec : l'audio est encore sous son nom `.part`.
+        for ((id, u) in unwritten) {
+            val audio = File(dir, Contract.audioName(id))
+            if (audio.exists()) continue
+            val part = File(dir, u.part)
+            if (part.isFile) part.renameTo(audio) else unwritten.remove(id)
+        }
         // Audios sans fiche lisible.
         for (audio in waiting(dir)) {
             val id = audio.name.removeSuffix(AUDIO_SUFFIX)
             if (!Contract.isSafeId(id) || read(parse(cardFile(dir, id)), id) != null) continue
-            val rec = unwritten[id] ?: (readDurationMs(audio) ?: 0).let { duration ->
+            val rec = unwritten[id]?.rec ?: (readDurationMs(audio) ?: 0).let { duration ->
                 // La date du fichier est celle de la fin de l'enregistrement.
                 recovered(context, id, audio.lastModified() - duration, duration, audio.length())
             }
@@ -259,10 +289,12 @@ object AppLink {
             try {
                 port.send(context, audio, Contract.audioName(rec.id))
                 if (wave.exists()) port.send(context, wave, Contract.waveName(rec.id))
+                noteSpace(null)
                 checkpoint("sent")
                 port.insert(context, rec.toJson().toString())
                 checkpoint("inserted")
             } catch (e: Exception) {
+                if (e is IOException) noteSpace(e)
                 Log.w(TAG, "Remise impossible, nouvel essai plus tard", e)
                 break
             }
@@ -287,18 +319,20 @@ object AppLink {
     }
 
     /**
-     * Restes de plus de 6 h d'un enregistrement interrompu : un `.part` lisible (arrêt entre le raccroché et la
-     * mise en file) rejoint la file ; illisible (processus tué pendant l'appel), il est effacé.
+     * Restes d'un enregistrement interrompu, à partir de 6 h. Un `.part` lisible (arrêt entre le raccroché et la
+     * mise en file) rejoint la file. Illisible, il est gardé 7 jours : la lecture peut échouer sur une panne
+     * passagère du service média. Vide, il est effacé.
      */
     @Synchronized
     fun cleanup(context: Context) {
         val dir = pendingDir(context)
         repair(context, dir)
-        val limit = System.currentTimeMillis() - 6 * 3600_000L
-        for (part in files(dir, PART_SUFFIX).filter { it.lastModified() < limit }) {
-            val duration = readDurationMs(part)
+        val now = System.currentTimeMillis()
+        val held = unwritten.values.map { it.part }
+        for (part in files(dir, PART_SUFFIX).filter { it.lastModified() < now - RECOVER_AFTER_MS && it.name !in held }) {
+            val duration = if (part.length() > 0) readDurationMs(part) else null
             if (duration == null || duration <= 0) {
-                part.delete()
+                if (part.length() == 0L || part.lastModified() < now - UNREADABLE_KEPT_MS) part.delete()
                 continue
             }
             val startedAt = PART_NAME.matchEntire(part.name)?.groupValues?.get(1)?.toLongOrNull()
