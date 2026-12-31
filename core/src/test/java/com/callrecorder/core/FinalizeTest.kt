@@ -86,17 +86,17 @@ class FinalizeTest {
 
     @Test fun appelsSuccessifsGardentChacunLeurNumero() {
         // La ligne du 2e appel existe déjà quand le 1er est finalisé (écrite dès la numérotation).
-        assertEquals(dial1, Finalize.pickLogEntry(listOf(dial2, dial1), start1))
-        assertEquals(dial2, Finalize.pickLogEntry(listOf(dial2, dial1), dial2.date + 5_000))
+        assertEquals(dial1, Finalize.pickLogEntry(listOf(dial2, dial1), start1, 0, start1 + 30_000))
+        assertEquals(dial2, Finalize.pickLogEntry(listOf(dial2, dial1), dial2.date + 5_000, 0, dial2.date + 30_000))
     }
 
     @Test fun ligneLaPlusProcheDuDebut() {
         val earlier = Finalize.LogEntry("0633333333", CallLog.Calls.MISSED_TYPE, start1 - 100_000)
-        assertEquals(dial1, Finalize.pickLogEntry(listOf(earlier, dial1), start1))
+        assertEquals(dial1, Finalize.pickLogEntry(listOf(earlier, dial1), start1, 0, start1 + 30_000))
         // Trop loin avant ou après : pas de numéro plutôt qu'un faux numéro.
-        assertNull(Finalize.pickLogEntry(listOf(Finalize.LogEntry("06", 2, start1 - 200_000)), start1))
-        assertNull(Finalize.pickLogEntry(listOf(dial2), start1))
-        assertNull(Finalize.pickLogEntry(emptyList(), start1))
+        assertNull(Finalize.pickLogEntry(listOf(Finalize.LogEntry("06", 2, start1 - 200_000)), start1, 0, start1 + 30_000))
+        assertNull(Finalize.pickLogEntry(listOf(dial2), start1, 0, start1 + 30_000))
+        assertNull(Finalize.pickLogEntry(emptyList(), start1, 0, start1 + 30_000))
     }
 
     // --- Décision par règles puis mode général (numéros fictifs) ---

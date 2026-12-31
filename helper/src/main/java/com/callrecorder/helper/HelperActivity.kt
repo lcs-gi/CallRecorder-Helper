@@ -122,11 +122,13 @@ private fun HelperScreen() {
     }
     // À chaque retour sur l'écran : remise de ce qui attend (application installée entre-temps…).
     LaunchedEffect(resumes) {
-        if (status.pending > 0) {
-            // La remise retire elle-même la notification : un retour au premier plan peut annuler cet effet.
-            withContext(Dispatchers.IO) { AppLink.deliver(context) }
-            refresh()
+        // La remise retire elle-même la notification : un retour au premier plan peut annuler cet effet.
+        val waiting = status.pending > 0
+        withContext(Dispatchers.IO) {
+            // Rien n'attend : retire une notification restée.
+            if (waiting) AppLink.deliver(context) else AppLink.notifyPending(context)
         }
+        if (waiting) refresh()
     }
 
     Scaffold(
@@ -149,6 +151,15 @@ private fun HelperScreen() {
                     1, Icons.Filled.Mic, stringResource(R.string.setup_perm_title), stringResource(R.string.setup_perm_text),
                     done = status.missingPermissions.isEmpty(),
                     action = stringResource(R.string.action_allow), onAction = requestPermissions,
+                    extra = {
+                        if (Manifest.permission.READ_CALL_LOG in status.missingPermissions) {
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                stringResource(R.string.setup_call_log_warning), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    },
                 )
             }
             item {

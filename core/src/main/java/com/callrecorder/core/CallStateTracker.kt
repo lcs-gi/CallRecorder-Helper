@@ -7,7 +7,15 @@ import com.callrecorder.core.Direction
  * Sonnerie puis décroché = appel entrant ; décroché directement = appel sortant.
  * Un double appel (mise en attente) reste dans le même enregistrement.
  */
-class CallStateTracker {
+class CallStateTracker(private val clock: () -> Long = System::currentTimeMillis) {
+    /**
+     * Heure du dernier retour au repos (appel manqué ou refusé compris). null tant que le téléphone n'a pas été vu au
+     * repos (service démarré en plein appel). Une ligne du journal datée après ne peut pas venir d'un appel précédent.
+     */
+    var idleAt: Long? = null
+        private set
+    private var received = false
+
     sealed interface Action {
         data class Start(val direction: Direction) : Action
         data object Stop : Action
@@ -19,6 +27,9 @@ class CallStateTracker {
         private set
 
     fun onState(state: Int): Action? {
+        // Avant le retour sur état identique : le tout premier état reçu peut être le repos.
+        if (state == IDLE && (state != last || !received)) idleAt = clock()
+        received = true
         if (state == last) return null
         val previous = last
         last = state

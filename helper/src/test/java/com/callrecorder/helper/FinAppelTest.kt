@@ -47,7 +47,7 @@ class FinAppelTest {
     private fun finish(settings: AppSettings = AppSettings(), resolve: () -> List<CallInfo>): File {
         val part = File(dir, "recording_${call.startedAt}.m4a.part").apply { writeText("audio") }
         runBlocking {
-            CallSession.finish(context, call, part, ByteArray(0), false, null, call.startedAt + 8_000, settings) { _, _ -> resolve() }
+            CallSession.finish(context, call, part, ByteArray(0), false, null, call.startedAt + 8_000, settings, call.startedAt - 60_000) { _, _ -> resolve() }
         }
         return part
     }
@@ -114,7 +114,7 @@ class FinAppelTest {
     private fun note(settings: AppSettings = AppSettings()) = CallNote(call.startedAt, Direction.INCOMING, settings)
 
     /** Le Helper redémarre bien plus tard : la mémoire est perdue, le disque reste. */
-    private fun resume(log: (Context, Long, Long, Direction) -> List<CallInfo> = { _, _, _, _ -> emptyList() }): List<Recording> {
+    private fun resume(log: (Context, Long, Long, Direction, Long?) -> List<CallInfo> = { _, _, _, _, _ -> emptyList() }): List<Recording> {
         AppLink.restart()
         AppLink.readLog = log
         val received = mutableListOf<Recording>()
@@ -223,7 +223,7 @@ class FinAppelTest {
             val part = finish(settings) { emptyList() }
 
             val rec = queued().single()
-            assertEquals("Recovered call", rec.contactName)
+            assertEquals("Number unavailable", rec.contactName)
             assertNull(rec.number)
             assertEquals(Direction.INCOMING, rec.direction)
             assertEquals(call.startedAt, rec.startedAt)
@@ -245,7 +245,7 @@ class FinAppelTest {
             var asked: Long? = null
             CallNotes.write(part(), note(never).copy(participants = participants, keep = participants?.let { true }))
 
-            val received = resume { _, start, _, _ -> asked = start; listOf(known) }
+            val received = resume { _, start, _, _, _ -> asked = start; listOf(known) }
 
             assertEquals(emptyList<Recording>(), received)
             assertEquals(call.startedAt, asked)
@@ -256,11 +256,38 @@ class FinAppelTest {
     @Test fun aLaRepriseLeJournalReluRendLeNumero() {
         CallNotes.write(part(), note())
 
-        val got = resume { _, _, _, _ -> listOf(known) }.single()
+        val got = resume { _, _, _, _, _ -> listOf(known) }.single()
 
         assertEquals("0199000001", got.number)
         assertNull(got.contactName)
         assertEquals(Direction.INCOMING, got.direction)
+    }
+
+    @Test fun leDernierReposSuitLAppelDansSaFiche() {
+        var noted: CallNote? = null
+        val part = part()
+        AppLink.checkpoint = { if (it == "correspondant") noted = CallNotes.read(part) }
+        finish { listOf(known) }
+
+        assertEquals(call.startedAt - 60_000, noted!!.after)
+    }
+
+    @Test fun contactIllisibleNeChangeRienACeQuiEstEnvoye() {
+        finish { listOf(known.copy(contactUnreadable = true)) }
+        val withFlag = JSONObject(dir.listFiles { f -> f.name.endsWith(".json") }!!.single().readText()).keys().asSequence().toSet()
+        dir.listFiles()!!.forEach { it.delete() }
+        finish { listOf(known) }
+        val without = JSONObject(dir.listFiles { f -> f.name.endsWith(".json") }!!.single().readText()).keys().asSequence().toSet()
+
+        assertEquals(without, withFlag)
+    }
+
+    @Test fun laFicheGardeContactIllisible() {
+        val part = part()
+        CallNotes.write(part, note().copy(participants = listOf(known.copy(contactUnreadable = true)), after = 5))
+
+        assertTrue(CallNotes.read(part)!!.participants!!.single().contactUnreadable)
+        assertEquals(5L, CallNotes.read(part)!!.after)
     }
 
     @Test fun disquePleinNotificationPropre() {

@@ -122,7 +122,7 @@ object AppLink {
     private class Unwritten(val rec: Recording, val part: String)
 
     /** Journal d'appels relu à la reprise : seulement une correspondance sûre. */
-    internal var readLog: (Context, Long, Long, Direction) -> List<CallInfo> = ::sureLog
+    internal var readLog: (Context, Long, Long, Direction, Long?) -> List<CallInfo> = ::sureLog
 
     /** Fiches qui n'ont pas pu être écrites (disque plein) : gardées tant que le processus vit. */
     private val unwritten = ConcurrentHashMap<String, Unwritten>()
@@ -306,8 +306,8 @@ object AppLink {
         if (pendingCount(context) > 0) Notifications.showPending(context, lacksSpace) else Notifications.cancelPending(context)
     }
 
-    private fun sureLog(context: Context, start: Long, end: Long, direction: Direction) =
-        CallInfoResolver(context).resolveSure(start, end, direction)
+    private fun sureLog(context: Context, start: Long, end: Long, direction: Direction, after: Long?) =
+        CallInfoResolver(context).resolveSure(start, end, direction, after)
 
     private fun deliverQueue(context: Context): Int {
         val dir = pendingDir(context)
@@ -384,7 +384,7 @@ object AppLink {
         var undecided = note?.keep == null
         // Correspondant inconnu à la fin de l'appel : le journal a pu être écrit depuis.
         if (note != null && participants.isEmpty()) {
-            participants = runCatching { readLog(context, startedAt, startedAt + duration, note.direction) }
+            participants = runCatching { readLog(context, startedAt, startedAt + duration, note.direction, note.after) }
                 .getOrDefault(emptyList())
             undecided = true
         }

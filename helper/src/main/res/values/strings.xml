@@ -50,6 +50,8 @@
     <string name="file_prefix">Call</string>
     <!-- Titre d'un appel retrouvé sans sa fiche. -->
     <string name="recovered_call">Recovered call</string>
+    <string name="number_unavailable">Number unavailable</string>
+    <string name="setup_call_log_warning">Without the call log, the number stays unknown: every call is kept and your rules don\'t apply.</string>
     <string name="guide_title">How to turn it on</string>
     <string name="guide_progress">Step %1$d of %2$d</string>
     <string name="guide_next">Next step</string>

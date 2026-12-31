@@ -19,6 +19,8 @@ data class CallNote(
     val settings: AppSettings,
     val participants: List<CallInfo>? = null,
     val keep: Boolean? = null,
+    /** Dernier retour au repos du téléphone avant l'appel. */
+    val after: Long? = null,
 )
 
 /**
@@ -39,6 +41,7 @@ object CallNotes {
                 .put("direction", note.direction.name)
                 .put("settings", note.settings.toJson())
             note.keep?.let { json.put("keep", it) }
+            note.after?.let { json.put("after", it) }
             note.participants?.let { list -> json.put("participants", JSONArray(list.map(::toJson))) }
             val next = File(part.path + NEW_SUFFIX)
             if (AppLink.write(next, json.toString().toByteArray()) && !next.renameTo(file(part))) next.delete()
@@ -54,6 +57,7 @@ object CallNotes {
             settings = AppSettings.fromJson(json.getString("settings")),
             participants = json.optJSONArray("participants")?.let { a -> (0 until a.length()).map { info(a.getJSONObject(it)) } },
             keep = if (json.has("keep")) json.getBoolean("keep") else null,
+            after = if (json.has("after")) json.getLong("after") else null,
         )
     }.getOrNull()
 
@@ -68,6 +72,7 @@ object CallNotes {
         .putOpt("name", info.contactName)
         .putOpt("contact", info.isContact)
         .putOpt("lookup", info.lookupKey)
+        .put("unreadable", info.contactUnreadable)
 
     private fun info(o: JSONObject) = CallInfo(
         number = if (o.has("number")) o.getString("number") else null,
@@ -75,5 +80,6 @@ object CallNotes {
         contactName = if (o.has("name")) o.getString("name") else null,
         isContact = if (o.has("contact")) o.getBoolean("contact") else null,
         lookupKey = if (o.has("lookup")) o.getString("lookup") else null,
+        contactUnreadable = o.optBoolean("unreadable"),
     )
 }

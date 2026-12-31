@@ -48,4 +48,17 @@ class CallEndTest {
             listOf(CallInfo(null, Direction.INCOMING, null, null)),
         ).keep)
     }
+
+    @Test fun unreadableContactKeptInOnlyListWhenAContactRuleCouldMatch() {
+        val caller = listOf(CallInfo(number, Direction.INCOMING, null, null, contactUnreadable = true))
+        fun keep(vararg rules: ContactRule, participants: List<CallInfo> = caller, bytes: Long = 5000) =
+            CallEnd.judge(AppSettings(filter = RecordFilter.ONLY_LIST, rules = rules.toList()), bytes, 20_000, participants).keep
+
+        val byContact = ContactRule("+33639980002", "Bob", "key-bob", RuleKeep.ALWAYS)
+        assertTrue(keep(byContact))
+        assertFalse("no rule by contact", keep(ContactRule("+33639980002", null, null, RuleKeep.ALWAYS)))
+        assertFalse("never by number", keep(byContact, ContactRule(number, null, null, RuleKeep.NEVER)))
+        assertFalse("readable contact", keep(byContact, participants = listOf(caller.single().copy(contactUnreadable = false))))
+        assertFalse("empty file", keep(byContact, bytes = 0))
+    }
 }

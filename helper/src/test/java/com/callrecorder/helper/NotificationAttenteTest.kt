@@ -67,6 +67,31 @@ class NotificationAttenteTest {
         assertEquals(1, shown())
     }
 
+    @Test fun ouvertureSansRienEnAttenteRetireUneNotificationRestee() {
+        AppLink.pendingDir(context).listFiles()!!.forEach { it.delete() }
+
+        ActivityScenario.launch(HelperActivity::class.java).use {
+            compose.waitUntil(10_000) { shown() == 0 }
+        }
+    }
+
+    @Test fun journalRefuseLAvertissementLeDit() {
+        shadowOf(context).denyPermissions(Manifest.permission.READ_CALL_LOG)
+        refuse = true
+
+        ActivityScenario.launch(HelperActivity::class.java).use {
+            compose.onNodeWithText(context.getString(R.string.setup_call_log_warning), useUnmergedTree = true).assertExists()
+        }
+    }
+
+    @Test fun journalAccordePasDAvertissement() {
+        refuse = true
+
+        ActivityScenario.launch(HelperActivity::class.java).use {
+            compose.onNodeWithText(context.getString(R.string.setup_call_log_warning)).assertDoesNotExist()
+        }
+    }
+
     /** Le retour au premier plan relance la remise pendant que la première est en cours. */
     @Test fun ouvrirLeHelperRetireLaNotificationMemeSiLaRemiseDure() {
         sendMs = 700

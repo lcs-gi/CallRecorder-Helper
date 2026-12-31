@@ -67,3 +67,31 @@ class CallStateTrackerEdgeTest {
         t.onState(IDLE); assertEquals(false, t.inCall)
     }
 }
+
+/** Heure du dernier retour au repos : une ligne du journal antérieure appartient à un appel précédent. */
+class CallStateTrackerIdleTest {
+    private var now = 0L
+    private val tracker = CallStateTracker { now }
+
+    private fun at(time: Long, state: Int) = tracker.apply { now = time; onState(state) }.idleAt
+
+    @Test fun premierEtatReposCompte() = assertEquals(10L, at(10, CallStateTracker.IDLE))
+
+    @Test fun reposRepeteNeChangePasLHeure() {
+        at(10, CallStateTracker.IDLE)
+        assertEquals(10L, at(20, CallStateTracker.IDLE))
+    }
+
+    @Test fun apresUnAppelPuisUnAppelManque() {
+        at(10, CallStateTracker.IDLE)
+        assertEquals(10L, at(20, CallStateTracker.OFFHOOK))
+        assertEquals(30L, at(30, CallStateTracker.IDLE))
+        assertEquals(30L, at(40, CallStateTracker.RINGING))
+        assertEquals(50L, at(50, CallStateTracker.IDLE))
+    }
+
+    @Test fun serviceDemarreEnPleinAppelInconnu() {
+        assertNull(at(10, CallStateTracker.OFFHOOK))
+        assertEquals(20L, at(20, CallStateTracker.IDLE))
+    }
+}

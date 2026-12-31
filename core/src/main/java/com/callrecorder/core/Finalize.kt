@@ -12,6 +12,7 @@ data class CallInfo(
     val isContact: Boolean?,
     /** Clé du contact (permission Contacts du Helper) ; null ou vide : inconnue. */
     val lookupKey: String? = null,
+    val contactUnreadable: Boolean = false,
 )
 
 /** Garder ou jeter l'enregistrement ; [reason] ne contient ni numéro ni nom (journal du Helper). */
@@ -70,15 +71,29 @@ object Finalize {
     /** Et au plus tard un peu après (horloges et délais d'écriture du téléphone). */
     const val LOG_AFTER_MS = 15_000L
 
+    /** Ces lignes ne sont pas des appels décrochés. Les types inconnus (fabricants) sont gardés. */
+    private val NOT_ANSWERED = setOf(
+        CallLog.Calls.MISSED_TYPE, CallLog.Calls.REJECTED_TYPE, CallLog.Calls.BLOCKED_TYPE, CallLog.Calls.VOICEMAIL_TYPE,
+    )
+
     /**
-     * Ligne du journal correspondant à l'appel enregistré, commencé à [callStart].
-     * Certains téléphones (Samsung) écrivent la ligne d'un appel dès la numérotation : si un nouvel appel
-     * est composé juste après avoir raccroché, sa ligne existe déjà. On prend donc la ligne la plus proche
-     * du début de l'appel, jamais une ligne nettement postérieure.
+     * Lignes qui peuvent être celle de l'appel commencé à [callStart] et fini à [callEnd] : écrites après le dernier
+     * retour au repos [after] (inconnu : aucune), au plus tôt 2 minutes avant le décroché, et pas après la fin.
      */
-    fun pickLogEntry(entries: List<LogEntry>, callStart: Long): LogEntry? =
-        entries.filter { it.date in (callStart - LOG_BEFORE_MS)..(callStart + LOG_AFTER_MS) }
-            .minByOrNull { kotlin.math.abs(it.date - callStart) }
+    fun candidates(entries: List<LogEntry>, callStart: Long, after: Long?, callEnd: Long): List<LogEntry> {
+        if (after == null) return emptyList()
+        val latest = minOf(callStart + LOG_AFTER_MS, callEnd)
+        return entries.filter {
+            it.date > after && it.date >= callStart - LOG_BEFORE_MS && it.date <= latest && it.type !in NOT_ANSWERED
+        }
+    }
+
+    /**
+     * Ligne du journal correspondant à l'appel : parmi les [candidates], la plus proche du décroché. Certains
+     * téléphones (Samsung) écrivent la ligne d'un appel dès la numérotation.
+     */
+    fun pickLogEntry(entries: List<LogEntry>, callStart: Long, after: Long?, callEnd: Long): LogEntry? =
+        candidates(entries, callStart, after, callEnd).minByOrNull { kotlin.math.abs(it.date - callStart) }
 
     /**
      * Participants de l'appel : l'entrée principale d'abord, puis les lignes entrantes ou sortantes

@@ -50,18 +50,21 @@ object CallSession {
     private var active = false
     private var generation = 0
     private var settings = AppSettings()
+    /** Dernier retour au repos avant l'appel (voir [CallStateTracker.idleAt]). */
+    private var idleAt: Long? = null
     @SuppressLint("StaticFieldLeak") // AudioRecorder ne garde que le contexte de l'application.
     private var recorder: AudioRecorder? = null
     private var tempFile: File? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var audio: CallAudio? = null
 
-    fun start(context: Context, direction: Direction) {
+    fun start(context: Context, direction: Direction, after: Long?) {
         if (active) return
         active = true
         val token = ++generation
         val app = context.applicationContext
         val startedAt = System.currentTimeMillis()
+        idleAt = after
 
         scope.launch {
             // Réglages lus dans l'application (autre processus) : hors du fil principal. Si elle tarde (processus
@@ -121,7 +124,7 @@ object CallSession {
             recorder = r
             tempFile = file
             // Sur le fil du micro : écrite avant l'arrêt, donc avant toute mise à jour de fin d'appel.
-            launch(recorderThread) { CallNotes.write(file, CallNote(startedAt, direction, s)) }
+            launch(recorderThread) { CallNotes.write(file, CallNote(startedAt, direction, s, after = after)) }
             val call = LiveCall(startedAt, direction)
             _live.value = call
             wakeLock = app.getSystemService(PowerManager::class.java)
@@ -167,28 +170,30 @@ object CallSession {
         RecordingService.stop(app)
         val endedAt = System.currentTimeMillis()
         val s = settings
+        val after = idleAt
 
         scope.launch {
             val (wave, silent) = withContext(recorderThread) { r.stop() }
             val source = r.usedSource
             withContext(Dispatchers.IO) {
-                finish(app, call, file, wave, silent, source, endedAt, s)
+                finish(app, call, file, wave, silent, source, endedAt, s, after)
             }
         }
     }
 
     internal suspend fun finish(
         app: Context, call: LiveCall, file: File, wave: ByteArray, silent: Boolean,
-        source: AudioSourceOption?, endedAt: Long, s: AppSettings,
-        resolve: suspend (Long, Long) -> List<CallInfo> = CallInfoResolver(app)::resolve,
+        source: AudioSourceOption?, endedAt: Long, s: AppSettings, after: Long?,
+        resolve: suspend (Long, Long) -> List<CallInfo> = { from, to -> CallInfoResolver(app).resolve(from, to, after) },
     ) {
         val durationMs = endedAt - call.startedAt
         val id = UUID.randomUUID().toString()
         var participants: List<CallInfo>? = null
         fun note(keep: Boolean?) {
-            CallNotes.write(file, CallNote(call.startedAt, call.direction, s, participants, keep))
+            CallNotes.write(file, CallNote(call.startedAt, call.direction, s, participants, keep, after))
         }
-        fun record(info: CallInfo?) = Recording(
+        /** [unknownTitle] : titre quand le correspondant est inconnu. */
+        fun record(info: CallInfo?, unknownTitle: Int) = Recording(
             id = id,
             // Nom proposé ; l'application le rend unique dans son dossier.
             fileName = Format.fileName(app.getString(R.string.file_prefix), call.startedAt, info?.contactName ?: info?.number),
@@ -196,8 +201,8 @@ object CallSession {
             durationMs = durationMs,
             direction = info?.direction ?: call.direction,
             number = info?.number,
-            // Correspondant jamais lu : ce n'est pas un numéro masqué.
-            contactName = if (info == null) app.getString(R.string.recovered_call) else info.contactName,
+            // Correspondant inconnu : ce n'est pas un numéro masqué.
+            contactName = if (info == null) app.getString(unknownTitle) else info.contactName,
             sizeBytes = file.length(),
             silent = silent,
             audioSource = source ?: s.source,
@@ -216,7 +221,7 @@ object CallSession {
                 AppLink.drop(file)
                 return
             }
-            AppLink.enqueue(app, record(info), file, wave)
+            AppLink.enqueue(app, record(info, R.string.number_unavailable), file, wave)
             deliverAndNotify(app)
         } catch (e: Throwable) {
             // Une erreur qui remonterait arrêterait le Helper, donc l'enregistrement de l'appel suivant.
@@ -228,7 +233,7 @@ object CallSession {
                 // Correspondant jamais lu : le journal peut encore le donner de façon sûre.
                 var found = participants.orEmpty()
                 if (found.isEmpty()) {
-                    found = runCatching { AppLink.readLog(app, call.startedAt, endedAt, call.direction) }.getOrDefault(emptyList())
+                    found = runCatching { AppLink.readLog(app, call.startedAt, endedAt, call.direction, after) }.getOrDefault(emptyList())
                     if (found.isNotEmpty()) participants = found
                 }
                 val keep = CallEnd.judge(s, file.length(), durationMs, found).keep
@@ -237,7 +242,7 @@ object CallSession {
                     AppLink.drop(file)
                     return
                 }
-                AppLink.enqueue(app, record(found.firstOrNull()), file, wave)
+                AppLink.enqueue(app, record(found.firstOrNull(), R.string.recovered_call), file, wave)
                 deliverAndNotify(app)
             }.onFailure { Log.e(TAG, "Mise en file de secours impossible", it) }
         }
