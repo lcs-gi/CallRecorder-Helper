@@ -120,6 +120,8 @@ object CallSession {
             )
             recorder = r
             tempFile = file
+            // Sur le fil du micro : écrite avant l'arrêt, donc avant toute mise à jour de fin d'appel.
+            launch(recorderThread) { CallNotes.write(file, CallNote(startedAt, direction, s)) }
             val call = LiveCall(startedAt, direction)
             _live.value = call
             wakeLock = app.getSystemService(PowerManager::class.java)
@@ -183,6 +185,9 @@ object CallSession {
         val durationMs = endedAt - call.startedAt
         val id = UUID.randomUUID().toString()
         var participants: List<CallInfo>? = null
+        fun note(keep: Boolean?) {
+            CallNotes.write(file, CallNote(call.startedAt, call.direction, s, participants, keep))
+        }
         fun record(info: CallInfo?) = Recording(
             id = id,
             // Nom proposé ; l'application le rend unique dans son dossier.
@@ -201,10 +206,14 @@ object CallSession {
             AppLink.liveStop(app)
             val found = resolve(call.startedAt, endedAt).also { participants = it }
             val info = found.first()
+            note(keep = null)
+            AppLink.checkpoint("correspondant")
             val verdict = CallEnd.judge(s, file.length(), durationMs, found)
+            note(verdict.keep)
+            AppLink.checkpoint("decision")
             CallJournal.log(app, verdict.journal)
             if (!verdict.keep) {
-                file.delete()
+                AppLink.drop(file)
                 return
             }
             AppLink.enqueue(app, record(info), file, wave)
@@ -216,13 +225,13 @@ object CallSession {
             runCatching {
                 // Déjà en file, ou jeté.
                 if (file.length() == 0L) return
+                // Correspondant jamais lu : seule une durée trop courte écarte l'appel à coup sûr, on garde sinon.
                 val found = participants
-                if (found != null) {
-                    if (!CallEnd.judge(s, file.length(), durationMs, found).keep) {
-                        file.delete()
-                        return
-                    }
-                } else if (durationMs < Finalize.MIN_DURATION_MS || !CallEnd.keepsEveryCall(s)) {
+                val keep = if (found == null) durationMs >= Finalize.MIN_DURATION_MS
+                else CallEnd.judge(s, file.length(), durationMs, found).keep
+                note(keep)
+                if (!keep) {
+                    AppLink.drop(file)
                     return
                 }
                 AppLink.enqueue(app, record(found?.firstOrNull()), file, wave)

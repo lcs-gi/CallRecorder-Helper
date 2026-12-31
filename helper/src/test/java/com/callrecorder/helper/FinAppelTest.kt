@@ -92,13 +92,128 @@ class FinAppelTest {
         assertTrue(!part.exists())
     }
 
-    @Test fun reglesImpossiblesAVerifierRienNEstMisEnFile() {
+    @Test fun reglesImpossiblesAVerifierAudioRemisCommeRecupere() {
         for (settings in listOf(never, AppSettings(filter = RecordFilter.CONTACTS))) {
             val part = finish(settings) { error("panne") }
 
-            assertEquals(0, AppLink.pendingCount(context))
-            assertTrue("gardé, rien n'est effacé sans certitude", part.exists())
+            assertEquals("rien de connu : gardé sans certitude", "Recovered call", queued().single().contactName)
+            assertTrue(!part.exists())
+            assertEquals(0, notes().size)
+            dir.listFiles()!!.forEach { it.delete() }
         }
+    }
+
+    private val restrictive = AppSettings(filter = RecordFilter.CONTACTS)
+
+    private fun notes() = dir.list()!!.filter { it.contains(".info") }
+
+    private fun part(text: String = "audio") =
+        File(dir, "recording_${call.startedAt}.m4a.part").apply { writeText(text) }
+
+    private fun note(settings: AppSettings = AppSettings()) = CallNote(call.startedAt, Direction.INCOMING, settings)
+
+    /** Le Helper redémarre bien plus tard : la mémoire est perdue, le disque reste. */
+    private fun resume(): List<Recording> {
+        AppLink.restart()
+        val received = mutableListOf<Recording>()
+        AppLink.port = AppLink.Port({ true }, { _, _, _ -> }, { _, json -> received += Recording.fromJson(JSONObject(json)) })
+        AppLink.readDurationMs = { if (it.readText().startsWith("audio")) 8_000 else null }
+        dir.listFiles()!!.forEach { it.setLastModified(System.currentTimeMillis() - 7 * 3_600_000L) }
+        AppLink.cleanup(context)
+        AppLink.deliver(context)
+        return received
+    }
+
+    private fun assertEmptyQueue() = assertEquals(emptyList<String>(), dir.list()!!.toList())
+
+    /** L'état du disque est photographié à chaque étape, puis repris comme après un arrêt à ce moment. */
+    private fun statesDuringFinish(settings: AppSettings): Map<String, Map<String, ByteArray>> {
+        val states = mutableMapOf<String, Map<String, ByteArray>>()
+        CallNotes.write(part(), note(settings))
+        AppLink.checkpoint = { step -> states[step] = dir.listFiles()!!.associate { it.name to it.readBytes() } }
+        finish(settings) { listOf(known) }
+        AppLink.checkpoint = {}
+        return states
+    }
+
+    private fun restore(state: Map<String, ByteArray>) {
+        dir.listFiles()!!.forEach { it.delete() }
+        state.forEach { (name, bytes) -> File(dir, name).writeBytes(bytes) }
+    }
+
+    @Test fun arretAChaqueEtapeAppelAGarder() {
+        val states = statesDuringFinish(AppSettings())
+        assertEquals(setOf("correspondant", "decision", "draft", "wave", "audio", "card"), states.keys)
+
+        for ((step, state) in states) {
+            restore(state)
+            val received = resume()
+
+            assertEquals(step, listOf("0199000001"), received.map { it.number })
+            assertEquals(step, Direction.INCOMING, received.single().direction)
+            assertEquals(step, call.startedAt, received.single().startedAt)
+            assertEmptyQueue()
+        }
+    }
+
+    @Test fun jamaisApresLectureDuCorrespondantNeReapparaitPas() {
+        val states = statesDuringFinish(never)
+        assertEquals(setOf("correspondant", "decision"), states.keys)
+
+        for ((step, state) in states) {
+            restore(state)
+            assertEquals(step, emptyList<Recording>(), resume())
+            assertEmptyQueue()
+        }
+    }
+
+    @Test fun jamaisAvantLectureDuCorrespondantAudioGarde() {
+        CallNotes.write(part(), note(never))
+
+        val got = resume().single()
+
+        assertNull(got.number)
+        assertEquals("Recovered call", got.contactName)
+        assertEquals(Direction.INCOMING, got.direction)
+        assertEquals(call.startedAt, got.startedAt)
+        assertEmptyQueue()
+    }
+
+    @Test fun appelEcarteIllisibleEffaceCommeLesAutres() {
+        CallNotes.write(part("???"), note(never).copy(participants = listOf(known), keep = false))
+
+        assertEquals(emptyList<Recording>(), resume())
+        assertEmptyQueue()
+    }
+
+    @Test fun ficheDAppelAbimee() {
+        part()
+        File(dir, "recording_${call.startedAt}.m4a.part.info").writeText("{\"start\":")
+        File(dir, "recording_${call.startedAt}.m4a.part.info.new").writeText("{")
+
+        assertEquals("Recovered call", resume().single().contactName)
+        assertEmptyQueue()
+    }
+
+    @Test fun ficheSeuleNettoyeeSansToucherALAppelEnCours() {
+        CallNotes.write(File(dir, "recording_1.m4a.part"), note())
+        val current = part("en cours")
+        CallNotes.write(current, note(restrictive))
+
+        AppLink.cleanup(context)
+
+        assertEquals(listOf(current.name, current.name + ".info"), dir.list()!!.sorted())
+        assertEquals(restrictive.filter, CallNotes.read(current)!!.settings.filter)
+    }
+
+    @Test fun ficheDAppelImpossibleAEcrire() {
+        val part = part()
+        CallNotes.write(part, note())
+        AppLink.openOutput = { throw java.io.IOException("open failed: ENOSPC (No space left on device)") }
+
+        CallNotes.write(part, note().copy(keep = true))
+
+        assertNull("la version précédente reste", CallNotes.read(part)!!.keep)
     }
 
     @Test fun disquePleinNotificationPropre() {

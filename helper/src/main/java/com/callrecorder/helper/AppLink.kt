@@ -35,7 +35,8 @@ import java.util.concurrent.ConcurrentHashMap
  * 3. audio renommé en `<id>.m4a` ;
  * 4. `<id>.json.tmp` renommé en `<id>.json`.
  * Remise : envoi, insertion, puis effacement de l'audio, de la forme d'onde et de la fiche, dans cet ordre.
- * [repair] termine ce qui est resté à mi-chemin, avant chaque remise.
+ * [repair] termine ce qui est resté à mi-chemin, avant chaque remise. Tant que l'audio est un `.part`,
+ * [CallNotes] garde à côté ce que l'on sait de l'appel.
  */
 object AppLink {
     private const val TAG = "AppLink"
@@ -158,6 +159,7 @@ object AppLink {
             checkpoint("wave")
             if (!audio.renameTo(File(dir, Contract.audioName(rec.id)))) throw IOException("Audio non renommé")
             checkpoint("audio")
+            CallNotes.delete(audio)
             if (drafted && draft.renameTo(cardFile(dir, rec.id))) unwritten.remove(rec.id)
             checkpoint("card")
         } catch (e: IOException) {
@@ -166,7 +168,7 @@ object AppLink {
     }
 
     /** Écrit [bytes] jusqu'au disque. En cas d'échec, ne laisse pas de fichier tronqué et renvoie false. */
-    private fun write(file: File, bytes: ByteArray): Boolean = try {
+    internal fun write(file: File, bytes: ByteArray): Boolean = try {
         openOutput(file).use {
             it.write(bytes)
             it.flush()
@@ -240,7 +242,7 @@ object AppLink {
             if (!Contract.isSafeId(id) || read(parse(cardFile(dir, id)), id) != null) continue
             val rec = unwritten[id]?.rec ?: (readDurationMs(audio) ?: 0).let { duration ->
                 // La date du fichier est celle de la fin de l'enregistrement.
-                recovered(context, id, audio.lastModified() - duration, duration, audio.length())
+                recovered(context, id, audio.lastModified() - duration, duration, audio.length(), note = null)
             }
             val draft = draftFile(dir, id)
             if (write(draft, rec.toJson().toString().toByteArray()) && draft.renameTo(cardFile(dir, id))) unwritten.remove(id)
@@ -250,19 +252,27 @@ object AppLink {
             val id = file.nameWithoutExtension
             if (!File(dir, Contract.audioName(id)).exists() && !draftFile(dir, id).exists()) file.delete()
         }
+        // Fiches d'appel dont le `.part` n'est plus là (le `.part` d'un appel en cours, lui, existe).
+        for (note in files(dir, CallNotes.SUFFIX) + files(dir, CallNotes.NEW_SUFFIX)) {
+            if (!File(dir, note.name.removeSuffix(".new").removeSuffix(CallNotes.SUFFIX)).exists()) note.delete()
+        }
     }
 
-    /** Fiche reconstruite avec ce qui est sûr : ni numéro ni sens d'appel. */
-    private fun recovered(context: Context, id: String, startedAt: Long, durationMs: Long, size: Long) = Recording(
-        id = id,
-        fileName = Format.fileName(context.getString(R.string.file_prefix), startedAt, null),
-        startedAt = startedAt,
-        durationMs = durationMs,
-        direction = Direction.UNKNOWN,
-        // Sans nom ni numéro, l'application afficherait « Numéro masqué ».
-        contactName = context.getString(R.string.recovered_call),
-        sizeBytes = size,
-    )
+    /** Fiche reconstruite avec ce qui est sûr : sans [note] du correspondant, ni numéro ni sens inventés. */
+    private fun recovered(context: Context, id: String, startedAt: Long, durationMs: Long, size: Long, note: CallNote?): Recording {
+        val info = note?.participants?.firstOrNull()
+        return Recording(
+            id = id,
+            fileName = Format.fileName(context.getString(R.string.file_prefix), startedAt, info?.contactName ?: info?.number),
+            startedAt = startedAt,
+            durationMs = durationMs,
+            direction = info?.direction ?: note?.direction ?: Direction.UNKNOWN,
+            number = info?.number,
+            // Correspondant jamais lu : sans ce titre, l'application afficherait « Numéro masqué ».
+            contactName = if (info == null) context.getString(R.string.recovered_call) else info.contactName,
+            sizeBytes = size,
+        )
+    }
 
     private fun mediaDuration(file: File): Long? = runCatching {
         val retriever = MediaMetadataRetriever()
@@ -320,8 +330,8 @@ object AppLink {
 
     /**
      * Restes d'un enregistrement interrompu, à partir de 6 h. Un `.part` lisible (arrêt entre le raccroché et la
-     * mise en file) rejoint la file. Illisible, il est gardé 7 jours : la lecture peut échouer sur une panne
-     * passagère du service média. Vide, il est effacé.
+     * mise en file) rejoint la file, sauf si sa fiche d'appel dit que les règles l'écartent. Illisible, il est
+     * gardé 7 jours : la lecture peut échouer sur une panne passagère du service média. Vide, il est effacé.
      */
     @Synchronized
     fun cleanup(context: Context) {
@@ -330,15 +340,29 @@ object AppLink {
         val now = System.currentTimeMillis()
         val held = unwritten.values.map { it.part }
         for (part in files(dir, PART_SUFFIX).filter { it.lastModified() < now - RECOVER_AFTER_MS && it.name !in held }) {
+            val note = CallNotes.read(part)
             val duration = if (part.length() > 0) readDurationMs(part) else null
-            if (duration == null || duration <= 0) {
-                if (part.length() == 0L || part.lastModified() < now - UNREADABLE_KEPT_MS) part.delete()
-                continue
+            if (note?.keep == false) {
+                drop(part)
+            } else if (duration == null || duration <= 0) {
+                if (part.length() == 0L || part.lastModified() < now - UNREADABLE_KEPT_MS) drop(part)
+            } else if (note?.keep == null && note?.participants != null &&
+                !CallEnd.judge(note.settings, part.length(), duration, note.participants).keep
+            ) {
+                drop(part)
+            } else {
+                val startedAt = note?.startedAt
+                    ?: PART_NAME.matchEntire(part.name)?.groupValues?.get(1)?.toLongOrNull()
+                    ?: (part.lastModified() - duration)
+                val id = UUID.randomUUID().toString()
+                enqueue(context, recovered(context, id, startedAt, duration, part.length(), note), part, null)
             }
-            val startedAt = PART_NAME.matchEntire(part.name)?.groupValues?.get(1)?.toLongOrNull()
-                ?: (part.lastModified() - duration)
-            val id = UUID.randomUUID().toString()
-            enqueue(context, recovered(context, id, startedAt, duration, part.length()), part, null)
         }
+    }
+
+    /** Efface un `.part` et sa fiche d'appel. */
+    fun drop(part: File) {
+        part.delete()
+        CallNotes.delete(part)
     }
 }
