@@ -4,7 +4,8 @@ import com.callrecorder.core.Direction
 
 /**
  * Transforme les états de téléphonie (repos / sonnerie / décroché) en début et fin d'enregistrement.
- * Sonnerie puis décroché = appel entrant ; décroché directement = appel sortant.
+ * Sonnerie puis décroché = appel entrant ; décroché directement depuis le repos = appel sortant.
+ * Sans repos ni sonnerie vus (service démarré en plein appel), le sens est inconnu.
  * Un double appel (mise en attente) reste dans le même enregistrement.
  */
 class CallStateTracker(private val clock: () -> Long = System::currentTimeMillis) {
@@ -37,7 +38,13 @@ class CallStateTracker(private val clock: () -> Long = System::currentTimeMillis
             RINGING -> { if (!inCall) ringing = true; null }
             OFFHOOK -> if (!inCall) {
                 inCall = true
-                Action.Start(if (ringing || previous == RINGING) Direction.INCOMING else Direction.OUTGOING)
+                Action.Start(
+                    when {
+                        ringing || previous == RINGING -> Direction.INCOMING
+                        idleAt == null -> Direction.UNKNOWN
+                        else -> Direction.OUTGOING
+                    },
+                )
             } else null
             IDLE -> {
                 ringing = false

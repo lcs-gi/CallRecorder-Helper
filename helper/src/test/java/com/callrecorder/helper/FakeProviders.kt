@@ -29,7 +29,10 @@ class FakeCallLog : ReadOnlyProvider() {
     }
 
     override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor =
-        MatrixCursor(arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DATE)).apply { lines.forEach { addRow(it) } }
+        MatrixCursor(arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DATE, CallLog.Calls.DURATION)).apply {
+            // Durée (secondes) facultative dans les lignes d'essai.
+            lines.forEach { addRow(if (it.size == 4) it else arrayOf(*it, 0L)) }
+        }
 }
 
 class FakeContacts : ReadOnlyProvider() {

@@ -63,10 +63,12 @@ object Finalize {
         File(dir, name).let { if (it.exists()) File(dir, "${id.take(6)}_$name") else it }
 
     /** Ligne du journal d'appels : numéro, type ([CallLog.Calls.TYPE]) et heure de début. */
-    data class LogEntry(val number: String?, val type: Int, val date: Long)
+    data class LogEntry(val number: String?, val type: Int, val date: Long, val durationS: Long = 0)
 
     /** Un appel du journal commence au plus tôt 2 minutes avant le décroché (sonnerie, numérotation). */
     const val LOG_BEFORE_MS = 120_000L
+    /** Retour au repos inconnu : l'appel en cours a pu commencer bien avant l'enregistrement. */
+    const val LOG_RESUMED_MS = 24 * 3600_000L
 
     /** Et au plus tard un peu après (horloges et délais d'écriture du téléphone). */
     const val LOG_AFTER_MS = 15_000L
@@ -78,10 +80,19 @@ object Finalize {
 
     /**
      * Lignes qui peuvent être celle de l'appel commencé à [callStart] et fini à [callEnd] : écrites après le dernier
-     * retour au repos [after] (inconnu : aucune), au plus tôt 2 minutes avant le décroché, et pas après la fin.
+     * retour au repos [after], au plus tôt 2 minutes avant le décroché, et pas après la fin.
+     *
+     * Retour au repos inconnu (Helper relancé en plein appel, [callStart] est alors le début de l'enregistrement) :
+     * seulement les lignes d'un appel encore en cours à ce moment, commencé avant et fini après. La durée du journal
+     * est en secondes arrondies : une seconde en est retirée. Pour un entrant elle ne compte pas la sonnerie, ce qui
+     * ne peut que faire refuser la ligne.
      */
     fun candidates(entries: List<LogEntry>, callStart: Long, after: Long?, callEnd: Long): List<LogEntry> {
-        if (after == null) return emptyList()
+        if (after == null) {
+            return entries.filter {
+                it.date < callStart && it.date + (it.durationS - 1) * 1000 > callStart && it.type !in NOT_ANSWERED
+            }
+        }
         val latest = minOf(callStart + LOG_AFTER_MS, callEnd)
         return entries.filter {
             it.date > after && it.date >= callStart - LOG_BEFORE_MS && it.date <= latest && it.type !in NOT_ANSWERED
@@ -90,10 +101,13 @@ object Finalize {
 
     /**
      * Ligne du journal correspondant à l'appel : parmi les [candidates], la plus proche du décroché. Certains
-     * téléphones (Samsung) écrivent la ligne d'un appel dès la numérotation.
+     * téléphones (Samsung) écrivent la ligne d'un appel dès la numérotation. Retour au repos inconnu : une seule
+     * ligne en cours, sinon rien.
      */
-    fun pickLogEntry(entries: List<LogEntry>, callStart: Long, after: Long?, callEnd: Long): LogEntry? =
-        candidates(entries, callStart, after, callEnd).minByOrNull { kotlin.math.abs(it.date - callStart) }
+    fun pickLogEntry(entries: List<LogEntry>, callStart: Long, after: Long?, callEnd: Long): LogEntry? {
+        val found = candidates(entries, callStart, after, callEnd)
+        return if (after == null) found.singleOrNull() else found.minByOrNull { kotlin.math.abs(it.date - callStart) }
+    }
 
     /**
      * Participants de l'appel : l'entrée principale d'abord, puis les lignes entrantes ou sortantes

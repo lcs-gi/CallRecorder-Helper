@@ -28,7 +28,7 @@ class CallInfoResolver(private val context: Context) {
      */
     suspend fun resolve(callStart: Long, callEnd: Long, after: Long?): List<CallInfo> {
         val participants = if (has(Manifest.permission.READ_CALL_LOG)) {
-            CallLogPoll.participants(callStart, callEnd, after) { callsAround(callStart, callEnd) }
+            CallLogPoll.participants(callStart, callEnd, after) { callsAround(callStart, callEnd, after) }
         } else emptyList()
         return participants.map { info(it.number, it.type) }
     }
@@ -36,7 +36,7 @@ class CallInfoResolver(private val context: Context) {
     /** À la reprise : sans attente, et seulement une correspondance sûre (voir [CallLogPoll.sureParticipants]). */
     fun resolveSure(callStart: Long, callEnd: Long, direction: Direction, after: Long?): List<CallInfo> {
         if (!has(Manifest.permission.READ_CALL_LOG)) return emptyList()
-        return CallLogPoll.sureParticipants(callsAround(callStart, callEnd), callStart, callEnd, direction, after)
+        return CallLogPoll.sureParticipants(callsAround(callStart, callEnd, after), callStart, callEnd, direction, after)
             .map { info(it.number, it.type) }
     }
 
@@ -53,19 +53,22 @@ class CallInfoResolver(private val context: Context) {
         return CallInfo(number, Finalize.direction(type), found?.name, isContact, found?.key, contactUnreadable = unreadable)
     }
 
-    /** Lignes du journal de [callStart] - 2 min jusqu'à la fin de l'appel ; le choix est fait par [Finalize]. */
-    private fun callsAround(callStart: Long, callEnd: Long): List<Finalize.LogEntry> = runCatching {
+    /**
+     * Lignes du journal jusqu'à la fin de l'appel, depuis [callStart] - 2 min, ou bien plus tôt si le retour au repos
+     * [after] est inconnu ; le choix est fait par [Finalize].
+     */
+    private fun callsAround(callStart: Long, callEnd: Long, after: Long?): List<Finalize.LogEntry> = runCatching {
         context.contentResolver.query(
             CallLog.Calls.CONTENT_URI,
-            arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DATE),
+            arrayOf(CallLog.Calls.NUMBER, CallLog.Calls.TYPE, CallLog.Calls.DATE, CallLog.Calls.DURATION),
             "${CallLog.Calls.DATE} >= ? AND ${CallLog.Calls.DATE} <= ?",
             arrayOf(
-                (callStart - Finalize.LOG_BEFORE_MS).toString(),
+                (callStart - if (after == null) Finalize.LOG_RESUMED_MS else Finalize.LOG_BEFORE_MS).toString(),
                 maxOf(callStart + Finalize.LOG_AFTER_MS, callEnd).toString(),
             ),
             "${CallLog.Calls.DATE} DESC",
         )?.use { c ->
-            buildList { while (c.moveToNext()) add(Finalize.LogEntry(c.getString(0), c.getInt(1), c.getLong(2))) }
+            buildList { while (c.moveToNext()) add(Finalize.LogEntry(c.getString(0), c.getInt(1), c.getLong(2), c.getLong(3))) }
         }
     }.getOrNull().orEmpty()
 

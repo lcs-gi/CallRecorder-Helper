@@ -41,7 +41,7 @@ class CallStateTrackerEdgeTest {
     @Test fun serviceDemarreEnPleinAppel() {
         // Service activé (ou redémarré) pendant un appel : l'enregistrement démarre quand même.
         val t = CallStateTracker()
-        assertEquals(Action.Start(Direction.OUTGOING), t.onState(OFFHOOK))
+        assertEquals(Action.Start(Direction.UNKNOWN), t.onState(OFFHOOK))
         assertEquals(Action.Stop, t.onState(IDLE))
     }
 
@@ -57,7 +57,7 @@ class CallStateTrackerEdgeTest {
     @Test fun etatInconnuIgnore() {
         val t = CallStateTracker()
         assertNull(t.onState(42))
-        assertEquals(Action.Start(Direction.OUTGOING), t.onState(OFFHOOK))
+        assertEquals(Action.Start(Direction.UNKNOWN), t.onState(OFFHOOK))
     }
 
     @Test fun inCallSuitLAppel() {

@@ -50,7 +50,7 @@
     <!-- Titre d'un appel retrouvé sans sa fiche. -->
     <string name="recovered_call">Appel récupéré</string>
     <string name="number_unavailable">Numéro indisponible</string>
-    <string name="setup_call_log_warning">Sans le journal d\'appels, le numéro reste inconnu : tous les appels sont gardés et vos règles ne s\'appliquent pas.</string>
+    <string name="setup_call_log_warning">Sans le journal d\'appels, le numéro reste inconnu : tous les appels sont gardés et vos règles ne s\'appliquent pas.</string>
     <string name="guide_title">Comment l’activer</string>
     <string name="guide_progress">Étape %1$d sur %2$d</string>
     <string name="guide_next">Étape suivante</string>

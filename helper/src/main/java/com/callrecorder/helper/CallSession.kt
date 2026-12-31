@@ -189,8 +189,9 @@ object CallSession {
         val durationMs = endedAt - call.startedAt
         val id = UUID.randomUUID().toString()
         var participants: List<CallInfo>? = null
+        var rules = s
         fun note(keep: Boolean?) {
-            CallNotes.write(file, CallNote(call.startedAt, call.direction, s, participants, keep, after))
+            CallNotes.write(file, CallNote(call.startedAt, call.direction, rules, participants, keep, after))
         }
         /** [unknownTitle] : titre quand le correspondant est inconnu. */
         fun record(info: CallInfo?, unknownTitle: Int) = Recording(
@@ -209,11 +210,13 @@ object CallSession {
         )
         try {
             AppLink.liveStop(app)
+            // Relus avant de juger : la lecture du décroché a pu échouer, ou une règle changer pendant l'appel.
+            rules = AppLink.freshSettings(app) ?: AppLink.knownSettings(app) ?: s
             val found = resolve(call.startedAt, endedAt).also { participants = it }
             val info = found.firstOrNull()
             note(keep = null)
             AppLink.checkpoint("correspondant")
-            val verdict = CallEnd.judge(s, file.length(), durationMs, found)
+            val verdict = CallEnd.judge(rules, file.length(), durationMs, found)
             note(verdict.keep)
             AppLink.checkpoint("decision")
             CallJournal.log(app, verdict.journal)
@@ -236,7 +239,7 @@ object CallSession {
                     found = runCatching { AppLink.readLog(app, call.startedAt, endedAt, call.direction, after) }.getOrDefault(emptyList())
                     if (found.isNotEmpty()) participants = found
                 }
-                val keep = CallEnd.judge(s, file.length(), durationMs, found).keep
+                val keep = CallEnd.judge(rules, file.length(), durationMs, found).keep
                 note(keep)
                 if (!keep) {
                     AppLink.drop(file)

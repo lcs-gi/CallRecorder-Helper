@@ -11,14 +11,15 @@ object CallLogPoll {
 
     /**
      * Reprise longtemps après l'appel : mêmes bornes qu'en fin d'appel, et la ligne doit être la seule du même sens.
-     * Sans certitude (sens ou retour au repos inconnu, aucune ligne, plusieurs candidates), rien.
+     * Sans certitude (sens inconnu, aucune ligne, plusieurs candidates), rien.
      */
     fun sureParticipants(
         entries: List<Finalize.LogEntry>, callStart: Long, callEnd: Long, direction: Direction, after: Long?,
     ): List<Finalize.LogEntry> {
-        if (direction == Direction.UNKNOWN) return emptyList()
+        // Sans retour au repos connu, la ligne est prouvée par son chevauchement : le sens n'est pas nécessaire.
+        if (direction == Direction.UNKNOWN && after != null) return emptyList()
         val main = Finalize.candidates(entries, callStart, after, callEnd)
-            .singleOrNull { Finalize.direction(it.type) == direction } ?: return emptyList()
+            .singleOrNull { direction == Direction.UNKNOWN || Finalize.direction(it.type) == direction } ?: return emptyList()
         return Finalize.pickParticipants(entries, main, callEnd)
     }
 
@@ -33,8 +34,6 @@ object CallLogPoll {
         pause: suspend () -> Unit = { delay(PAUSE_MS) },
         query: () -> List<Finalize.LogEntry>,
     ): List<Finalize.LogEntry> {
-        // Aucune ligne ne pourrait être acceptée : inutile d'attendre.
-        if (after == null) return emptyList()
         var entries = emptyList<Finalize.LogEntry>()
         var main: Finalize.LogEntry? = null
         for (attempt in 0 until ATTEMPTS) {
@@ -48,6 +47,8 @@ object CallLogPoll {
         val later = query()
         val laterMain = Finalize.pickLogEntry(later, callStart, after, callEnd)
         if (laterMain != null) { entries = later; main = laterMain }
+        // Retour au repos inconnu : une seconde ligne en cours apparue entre-temps enlève toute certitude.
+        else if (after == null) return emptyList()
         return Finalize.pickParticipants(entries, main, callEnd)
     }
 }

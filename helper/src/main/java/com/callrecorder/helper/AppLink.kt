@@ -42,6 +42,8 @@ import java.util.concurrent.ConcurrentHashMap
 object AppLink {
     private const val TAG = "AppLink"
     private const val PREFS = "link"
+    private const val SETTINGS_ATTEMPTS = 3
+    private const val SETTINGS_PAUSE_MS = 300L
     private const val AUDIO_SUFFIX = ".m4a"
     private const val DRAFT_SUFFIX = ".tmp"
     private const val PART_SUFFIX = ".part"
@@ -71,17 +73,39 @@ object AppLink {
     fun cachedSettings(context: Context): AppSettings =
         AppSettings.fromJson(context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("settings", null))
 
-    /** Réglages de l'application ; les derniers connus si elle est injoignable, sinon ceux par défaut. */
-    fun settings(context: Context): AppSettings {
-        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val fresh = if (isTrusted(context)) runCatching {
-            context.contentResolver.query(Contract.SETTINGS, null, null, null, null)?.use { c ->
-                if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(Contract.COLUMN_JSON)) else null
+    /**
+     * Réglages lus à l'instant dans l'application, avec un nombre borné d'essais : une application pas à jour échoue
+     * tant qu'elle démarre. null si elle est absente ou ne répond toujours pas.
+     */
+    fun freshSettings(context: Context): AppSettings? {
+        if (!port.trusted(context)) return null
+        var failure: Throwable? = null
+        for (attempt in 1..SETTINGS_ATTEMPTS) {
+            if (attempt > 1) Thread.sleep(SETTINGS_PAUSE_MS)
+            val json = runCatching {
+                context.contentResolver.query(Contract.SETTINGS, null, null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow(Contract.COLUMN_JSON)) else null
+                }
+            }.onFailure { failure = it }.getOrNull()
+            if (json != null) {
+                context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit { putString("settings", json) }
+                return AppSettings.fromJson(json)
             }
-        }.onFailure { Log.w(TAG, "Réglages illisibles", it) }.getOrNull() else null
-        if (fresh != null) prefs.edit { putString("settings", fresh) }
-        return AppSettings.fromJson(fresh ?: prefs.getString("settings", null))
+        }
+        Log.w(TAG, "Réglages illisibles", failure)
+        return null
     }
+
+    /** Derniers réglages reçus, à défaut de lecture ; null si l'application n'en a jamais donné. */
+    fun knownSettings(context: Context): AppSettings? {
+        val json = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("settings", null) ?: return null
+        CallJournal.log(context, "Réglages de l'application illisibles : derniers connus utilisés")
+        return AppSettings.fromJson(json)
+    }
+
+    /** Réglages de l'application ; les derniers connus si elle est injoignable, sinon ceux par défaut. */
+    fun settings(context: Context): AppSettings =
+        freshSettings(context) ?: knownSettings(context) ?: AppSettings()
 
     fun liveStart(context: Context, call: LiveCall) = notify(
         context, Contract.METHOD_LIVE_START,

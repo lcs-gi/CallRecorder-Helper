@@ -1,0 +1,99 @@
+package com.callrecorder.helper
+
+import android.Manifest
+import android.app.Application
+import android.provider.CallLog
+import androidx.test.core.app.ApplicationProvider
+import com.callrecorder.core.AppSettings
+import com.callrecorder.core.Direction
+import com.callrecorder.core.Finalize
+import com.callrecorder.core.LiveCall
+import com.callrecorder.core.Recording
+import kotlinx.coroutines.runBlocking
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import java.io.File
+
+/** Helper relancé en plein appel : retour au repos inconnu, seule la ligne d'un appel alors en cours est sûre. */
+@RunWith(RobolectricTestRunner::class)
+class RelanceEnPleinAppelTest {
+    private val context: Application = ApplicationProvider.getApplicationContext()
+    private val start = 1_700_000_000_000L
+    private val end = start + 30_000
+    private val incoming = CallLog.Calls.INCOMING_TYPE
+
+    /** Commencé avant la relance, encore en cours à ce moment. */
+    private val ongoing = Finalize.LogEntry("+33639980001", incoming, start - 20_000, durationS = 45)
+
+    @Before fun setUp() {
+        AppLink.restart()
+        shadowOf(context).grantPermissions(Manifest.permission.READ_CALL_LOG)
+    }
+
+    @After fun tearDown() = AppLink.restart()
+
+    private fun read(log: (Int) -> List<Finalize.LogEntry>) = runBlocking {
+        var calls = 0
+        CallLogPoll.participants(start, end, after = null, pause = {}) { log(++calls) }.map { it.number }
+    }
+
+    @Test fun ligneDeLAppelEnCoursAcceptee() =
+        assertEquals(listOf("+33639980001"), read { listOf(ongoing) })
+
+    @Test fun appelLongCommenceBienAvant() = assertEquals(
+        listOf("+33639980001"), read { listOf(ongoing.copy(date = start - 1_800_000, durationS = 1_900)) },
+    )
+
+    @Test fun appelFiniAvantLaRelanceRefuse() {
+        assertEquals(emptyList<String>(), read { listOf(ongoing.copy(durationS = 15)) })
+        // La durée est arrondie à la seconde : moins d'une seconde de dépassement ne prouve rien.
+        assertEquals(emptyList<String>(), read { listOf(ongoing.copy(date = start - 20_000, durationS = 21)) })
+        assertEquals(listOf("+33639980001"), read { listOf(ongoing.copy(date = start - 20_000, durationS = 22)) })
+    }
+
+    @Test fun ligneDateeApresLaRelanceRefusee() =
+        assertEquals(emptyList<String>(), read { listOf(ongoing.copy(date = start + 2_000)) })
+
+    @Test fun manqueRefuse() =
+        assertEquals(emptyList<String>(), read { listOf(ongoing.copy(type = CallLog.Calls.MISSED_TYPE)) })
+
+    @Test fun doubleAppelLesDeuxEnCoursResteInconnu() {
+        val second = ongoing.copy(number = "+33639980002", date = start - 5_000)
+        assertEquals(emptyList<String>(), read { listOf(ongoing, second) })
+        // La seconde ligne écrite juste après la première : toujours inconnu.
+        assertEquals(emptyList<String>(), read { if (it == 1) listOf(ongoing) else listOf(ongoing, second) })
+    }
+
+    @Test fun appelArriveApresLaRelanceAjouteAuxParticipants() {
+        val later = Finalize.LogEntry("+33639980002", incoming, start + 5_000, durationS = 10)
+        assertEquals(listOf("+33639980001", "+33639980002"), read { listOf(ongoing, later) })
+    }
+
+    @Test fun repriseSensInconnuSeuleLaLigneEnCoursEstPrise() {
+        val entries = listOf(ongoing)
+        fun sure(direction: Direction) =
+            CallLogPoll.sureParticipants(entries, start, end, direction, after = null).map { it.number }
+        assertEquals(listOf("+33639980001"), sure(Direction.UNKNOWN))
+        assertEquals(listOf("+33639980001"), sure(Direction.INCOMING))
+        assertEquals(emptyList<String>(), sure(Direction.OUTGOING))
+    }
+
+    @Test fun finDAppelRetrouveSensEtNumero() {
+        FakeCallLog.install(arrayOf("+33639980001", incoming, start - 20_000, 45L))
+        val received = mutableListOf<Recording>()
+        AppLink.port = AppLink.Port({ true }, { _, _, _ -> }, { _, json -> received += Recording.fromJson(JSONObject(json)) })
+        val part = File(AppLink.pendingDir(context), "recording_$start.m4a.part").apply { writeText("audio") }
+
+        runBlocking {
+            CallSession.finish(context, LiveCall(start, Direction.UNKNOWN), part, ByteArray(0), false, null, end, AppSettings(), after = null)
+        }
+
+        assertEquals(listOf(Direction.INCOMING to "+33639980001"), received.map { it.direction to it.number })
+    }
+}
