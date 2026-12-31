@@ -7,8 +7,8 @@ import android.net.Uri
 import android.provider.CallLog
 import android.provider.ContactsContract
 import androidx.core.content.ContextCompat
-import com.callrecorder.core.Direction
 import com.callrecorder.core.CallInfo
+import com.callrecorder.core.Direction
 import com.callrecorder.core.Finalize
 import com.callrecorder.core.PhoneNumbers
 import kotlinx.coroutines.delay
@@ -22,15 +22,22 @@ class CallInfoResolver(private val context: Context) {
     private fun has(p: String) = ContextCompat.checkSelfPermission(context, p) == PackageManager.PERMISSION_GRANTED
 
     /**
-     * Participants de l'appel, le principal en premier. Sans `READ_CALL_LOG` : un seul [CallInfo] sans numéro.
-     * Sans `READ_CONTACTS` : `lookupKey` et `isContact` restent null.
+     * Participants de l'appel, le principal en premier. Liste vide : correspondant inconnu (permission refusée,
+     * journal muet ou illisible après les essais de [CallLogPoll]). Un numéro masqué confirmé par le journal est,
+     * lui, un [CallInfo] sans numéro. Sans `READ_CONTACTS` : `lookupKey` et `isContact` restent null.
      */
     suspend fun resolve(callStart: Long, callEnd: Long): List<CallInfo> {
         val participants = if (has(Manifest.permission.READ_CALL_LOG)) {
             CallLogPoll.participants(callStart, callEnd) { callsAround(callStart, callEnd) }
         } else emptyList()
-        if (participants.isEmpty()) return listOf(info(null, null))
         return participants.map { info(it.number, it.type) }
+    }
+
+    /** À la reprise : sans attente, et seulement une correspondance sûre (voir [CallLogPoll.sureParticipants]). */
+    fun resolveSure(callStart: Long, callEnd: Long, direction: Direction): List<CallInfo> {
+        if (!has(Manifest.permission.READ_CALL_LOG)) return emptyList()
+        return CallLogPoll.sureParticipants(callsAround(callStart, callEnd), callStart, callEnd, direction)
+            .map { info(it.number, it.type) }
     }
 
     private fun info(rawNumber: String?, type: Int?): CallInfo {

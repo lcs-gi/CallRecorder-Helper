@@ -205,7 +205,7 @@ object CallSession {
         try {
             AppLink.liveStop(app)
             val found = resolve(call.startedAt, endedAt).also { participants = it }
-            val info = found.first()
+            val info = found.firstOrNull()
             note(keep = null)
             AppLink.checkpoint("correspondant")
             val verdict = CallEnd.judge(s, file.length(), durationMs, found)
@@ -225,16 +225,19 @@ object CallSession {
             runCatching {
                 // Déjà en file, ou jeté.
                 if (file.length() == 0L) return
-                // Correspondant jamais lu : seule une durée trop courte écarte l'appel à coup sûr, on garde sinon.
-                val found = participants
-                val keep = if (found == null) durationMs >= Finalize.MIN_DURATION_MS
-                else CallEnd.judge(s, file.length(), durationMs, found).keep
+                // Correspondant jamais lu : le journal peut encore le donner de façon sûre.
+                var found = participants.orEmpty()
+                if (found.isEmpty()) {
+                    found = runCatching { AppLink.readLog(app, call.startedAt, endedAt, call.direction) }.getOrDefault(emptyList())
+                    if (found.isNotEmpty()) participants = found
+                }
+                val keep = CallEnd.judge(s, file.length(), durationMs, found).keep
                 note(keep)
                 if (!keep) {
                     AppLink.drop(file)
                     return
                 }
-                AppLink.enqueue(app, record(found?.firstOrNull()), file, wave)
+                AppLink.enqueue(app, record(found.firstOrNull()), file, wave)
                 deliverAndNotify(app)
             }.onFailure { Log.e(TAG, "Mise en file de secours impossible", it) }
         }
@@ -245,6 +248,6 @@ object CallSession {
         // Application absente ou injoignable, ou disque plein : l'enregistrement attend dans le Helper.
         val pending = AppLink.pendingCount(app)
         CallJournal.log(app, if (pending > 0) "Remise à l'application en attente ($pending)" else "Remis à l'application")
-        if (pending > 0) Notifications.showPending(app, AppLink.lacksSpace)
+        AppLink.notifyPending(app)
     }
 }

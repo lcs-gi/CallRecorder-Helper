@@ -4,6 +4,7 @@ import com.callrecorder.core.AppSettings
 import com.callrecorder.core.CallInfo
 import com.callrecorder.core.ContactRule
 import com.callrecorder.core.Direction
+import com.callrecorder.core.RecordFilter
 import com.callrecorder.core.RuleKeep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -35,5 +36,16 @@ class CallEndTest {
         val v = CallEnd.judge(AppSettings(), 0, 20_000, participants)
         assertFalse(v.keep)
         assertEquals("Enregistrement jeté : fichier vide (20 s, 0 octets)", v.journal)
+    }
+
+    @Test fun unknownCallerIsKeptWhateverTheRules() {
+        for (s in listOf(AppSettings(filter = RecordFilter.CONTACTS), AppSettings(filter = RecordFilter.ONLY_LIST))) {
+            assertTrue(CallEnd.judge(s, 5000, 20_000, emptyList()).keep)
+        }
+        assertFalse("too short, for sure", CallEnd.judge(AppSettings(), 5000, 200, emptyList()).keep)
+        assertFalse("confirmed hidden number", CallEnd.judge(
+            AppSettings(filter = RecordFilter.CONTACTS), 5000, 20_000,
+            listOf(CallInfo(null, Direction.INCOMING, null, null)),
+        ).keep)
     }
 }

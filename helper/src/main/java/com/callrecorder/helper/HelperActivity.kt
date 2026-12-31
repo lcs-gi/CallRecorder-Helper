@@ -122,8 +122,9 @@ private fun HelperScreen() {
     }
     // À chaque retour sur l'écran : remise de ce qui attend (application installée entre-temps…).
     LaunchedEffect(resumes) {
-        if (status.pending > 0 && withContext(Dispatchers.IO) { AppLink.deliver(context) } > 0) {
-            Notifications.cancelPending(context)
+        if (status.pending > 0) {
+            // La remise retire elle-même la notification : un retour au premier plan peut annuler cet effet.
+            withContext(Dispatchers.IO) { AppLink.deliver(context) }
             refresh()
         }
     }

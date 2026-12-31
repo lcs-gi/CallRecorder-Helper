@@ -3,6 +3,7 @@ package com.callrecorder.helper
 import android.Manifest
 import android.app.Application
 import android.app.NotificationManager
+import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.callrecorder.core.AppSettings
 import com.callrecorder.core.CallInfo
@@ -113,8 +114,9 @@ class FinAppelTest {
     private fun note(settings: AppSettings = AppSettings()) = CallNote(call.startedAt, Direction.INCOMING, settings)
 
     /** Le Helper redémarre bien plus tard : la mémoire est perdue, le disque reste. */
-    private fun resume(): List<Recording> {
+    private fun resume(log: (Context, Long, Long, Direction) -> List<CallInfo> = { _, _, _, _ -> emptyList() }): List<Recording> {
         AppLink.restart()
+        AppLink.readLog = log
         val received = mutableListOf<Recording>()
         AppLink.port = AppLink.Port({ true }, { _, _, _ -> }, { _, json -> received += Recording.fromJson(JSONObject(json)) })
         AppLink.readDurationMs = { if (it.readText().startsWith("audio")) 8_000 else null }
@@ -214,6 +216,51 @@ class FinAppelTest {
         CallNotes.write(part, note().copy(keep = true))
 
         assertNull("la version précédente reste", CallNotes.read(part)!!.keep)
+    }
+
+    @Test fun correspondantInconnuJamaisEfface() {
+        for (settings in listOf(never, restrictive, AppSettings(filter = RecordFilter.ONLY_LIST))) {
+            val part = finish(settings) { emptyList() }
+
+            val rec = queued().single()
+            assertEquals("Recovered call", rec.contactName)
+            assertNull(rec.number)
+            assertEquals(Direction.INCOMING, rec.direction)
+            assertEquals(call.startedAt, rec.startedAt)
+            assertTrue(!part.exists())
+            dir.listFiles()!!.forEach { it.delete() }
+        }
+    }
+
+    @Test fun laFicheDistingueCorrespondantInconnuEtPasEncoreLu() {
+        val part = part()
+        CallNotes.write(part, note())
+        assertNull(CallNotes.read(part)!!.participants)
+        CallNotes.write(part, note().copy(participants = emptyList()))
+        assertEquals(emptyList<CallInfo>(), CallNotes.read(part)!!.participants)
+    }
+
+    @Test fun aLaRepriseLeJournalReluFaitRespecterJamais() {
+        for (participants in listOf(null, emptyList<CallInfo>())) {
+            var asked: Long? = null
+            CallNotes.write(part(), note(never).copy(participants = participants, keep = participants?.let { true }))
+
+            val received = resume { _, start, _, _ -> asked = start; listOf(known) }
+
+            assertEquals(emptyList<Recording>(), received)
+            assertEquals(call.startedAt, asked)
+            assertEmptyQueue()
+        }
+    }
+
+    @Test fun aLaRepriseLeJournalReluRendLeNumero() {
+        CallNotes.write(part(), note())
+
+        val got = resume { _, _, _, _ -> listOf(known) }.single()
+
+        assertEquals("0199000001", got.number)
+        assertNull(got.contactName)
+        assertEquals(Direction.INCOMING, got.direction)
     }
 
     @Test fun disquePleinNotificationPropre() {

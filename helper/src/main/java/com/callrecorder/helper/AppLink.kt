@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.util.Log
 import com.callrecorder.core.AppSettings
 import com.callrecorder.core.CalibrationResult
+import com.callrecorder.core.CallInfo
 import com.callrecorder.core.Contract
 import com.callrecorder.core.Direction
 import com.callrecorder.core.Format
@@ -120,6 +121,9 @@ object AppLink {
 
     private class Unwritten(val rec: Recording, val part: String)
 
+    /** Journal d'appels relu à la reprise : seulement une correspondance sûre. */
+    internal var readLog: (Context, Long, Long, Direction) -> List<CallInfo> = ::sureLog
+
     /** Fiches qui n'ont pas pu être écrites (disque plein) : gardées tant que le processus vit. */
     private val unwritten = ConcurrentHashMap<String, Unwritten>()
 
@@ -135,6 +139,7 @@ object AppLink {
     internal fun restart() {
         unwritten.clear()
         lacksSpace = false
+        readLog = ::sureLog
         port = realPort
         openOutput = ::FileOutputStream
         checkpoint = {}
@@ -242,7 +247,7 @@ object AppLink {
             if (!Contract.isSafeId(id) || read(parse(cardFile(dir, id)), id) != null) continue
             val rec = unwritten[id]?.rec ?: (readDurationMs(audio) ?: 0).let { duration ->
                 // La date du fichier est celle de la fin de l'enregistrement.
-                recovered(context, id, audio.lastModified() - duration, duration, audio.length(), note = null)
+                recovered(context, id, audio.lastModified() - duration, duration, audio.length())
             }
             val draft = draftFile(dir, id)
             if (write(draft, rec.toJson().toString().toByteArray()) && draft.renameTo(cardFile(dir, id))) unwritten.remove(id)
@@ -258,17 +263,19 @@ object AppLink {
         }
     }
 
-    /** Fiche reconstruite avec ce qui est sûr : sans [note] du correspondant, ni numéro ni sens inventés. */
-    private fun recovered(context: Context, id: String, startedAt: Long, durationMs: Long, size: Long, note: CallNote?): Recording {
-        val info = note?.participants?.firstOrNull()
+    /** Fiche reconstruite avec ce qui est sûr : sans correspondant [info], ni numéro ni sens inventés. */
+    private fun recovered(
+        context: Context, id: String, startedAt: Long, durationMs: Long, size: Long,
+        info: CallInfo? = null, direction: Direction = Direction.UNKNOWN,
+    ): Recording {
         return Recording(
             id = id,
             fileName = Format.fileName(context.getString(R.string.file_prefix), startedAt, info?.contactName ?: info?.number),
             startedAt = startedAt,
             durationMs = durationMs,
-            direction = info?.direction ?: note?.direction ?: Direction.UNKNOWN,
+            direction = info?.direction ?: direction,
             number = info?.number,
-            // Correspondant jamais lu : sans ce titre, l'application afficherait « Numéro masqué ».
+            // Correspondant inconnu : sans ce titre, l'application afficherait « Numéro masqué ».
             contactName = if (info == null) context.getString(R.string.recovered_call) else info.contactName,
             sizeBytes = size,
         )
@@ -284,9 +291,25 @@ object AppLink {
         }
     }.getOrNull()
 
-    /** Remet à l'application tout ce qui attend. Renvoie le nombre d'enregistrements remis. */
+    /**
+     * Remet à l'application tout ce qui attend. Renvoie le nombre d'enregistrements remis. Quel que soit l'appelant,
+     * une file vidée retire la notification d'attente.
+     */
     @Synchronized
-    fun deliver(context: Context): Int {
+    fun deliver(context: Context): Int = deliverQueue(context).also {
+        if (pendingCount(context) == 0) Notifications.cancelPending(context)
+    }
+
+    /** Sous le même verrou que [deliver] : pas de notification posée après que la file a été vidée. */
+    @Synchronized
+    fun notifyPending(context: Context) {
+        if (pendingCount(context) > 0) Notifications.showPending(context, lacksSpace) else Notifications.cancelPending(context)
+    }
+
+    private fun sureLog(context: Context, start: Long, end: Long, direction: Direction) =
+        CallInfoResolver(context).resolveSure(start, end, direction)
+
+    private fun deliverQueue(context: Context): Int {
         val dir = pendingDir(context)
         repair(context, dir)
         if (!port.trusted(context)) return 0
@@ -346,18 +369,36 @@ object AppLink {
                 drop(part)
             } else if (duration == null || duration <= 0) {
                 if (part.length() == 0L || part.lastModified() < now - UNREADABLE_KEPT_MS) drop(part)
-            } else if (note?.keep == null && note?.participants != null &&
-                !CallEnd.judge(note.settings, part.length(), duration, note.participants).keep
-            ) {
-                drop(part)
             } else {
-                val startedAt = note?.startedAt
-                    ?: PART_NAME.matchEntire(part.name)?.groupValues?.get(1)?.toLongOrNull()
-                    ?: (part.lastModified() - duration)
-                val id = UUID.randomUUID().toString()
-                enqueue(context, recovered(context, id, startedAt, duration, part.length(), note), part, null)
+                recover(context, part, note, duration)
             }
         }
+    }
+
+    /** Met en file un `.part` lisible, sauf si ce que l'on sait du correspondant le fait écarter. */
+    private fun recover(context: Context, part: File, note: CallNote?, duration: Long) {
+        val startedAt = note?.startedAt
+            ?: PART_NAME.matchEntire(part.name)?.groupValues?.get(1)?.toLongOrNull()
+            ?: (part.lastModified() - duration)
+        var participants = note?.participants.orEmpty()
+        var undecided = note?.keep == null
+        // Correspondant inconnu à la fin de l'appel : le journal a pu être écrit depuis.
+        if (note != null && participants.isEmpty()) {
+            participants = runCatching { readLog(context, startedAt, startedAt + duration, note.direction) }
+                .getOrDefault(emptyList())
+            undecided = true
+        }
+        if (note != null && participants.isNotEmpty() && undecided &&
+            !CallEnd.judge(note.settings, part.length(), duration, participants).keep
+        ) {
+            drop(part)
+            return
+        }
+        val rec = recovered(
+            context, UUID.randomUUID().toString(), startedAt, duration, part.length(),
+            participants.firstOrNull(), note?.direction ?: Direction.UNKNOWN,
+        )
+        enqueue(context, rec, part, null)
     }
 
     /** Efface un `.part` et sa fiche d'appel. */
